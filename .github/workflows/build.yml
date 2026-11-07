@@ -50,9 +50,9 @@ jobs:
         id: build
         shell: pwsh
         run: |
-          python3 make_compile.py --ffmpeg_dir ffmpeg --target_dir ffmpeg
-          python3 make_universal.py --dir ffmpeg
-          python3 package.py --dir ffmpeg --tag ${{ matrix.tag }}
+          python3 macos/make_compile.py --ffmpeg_dir ffmpeg --target_dir ffmpeg
+          python3 macos/make_universal.py --dir ffmpeg
+          python3 macos/package.py --dir ffmpeg --tag ${{ matrix.tag }}
 
       - uses: actions/upload-artifact@v2
         with:
@@ -65,4 +65,4 @@ jobs:
         with:
           files: |
             ${{ github.workspace }}/*.zip
-            ${{ github.workspace }}/install.py
+            ${{ github.workspace }}/macos/install.py

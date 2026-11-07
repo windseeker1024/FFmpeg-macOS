@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""Cross-compile version-matched shared FFmpeg for the Android frontends.
+
+The workspace pins ffmpeg-next 8.1.x (libavcodec 62), so Android shared
+libraries are built from the FFmpeg 8.1 release branch with the NDK clang
+toolchain (API 31 to match the app's minSdk).
+
+Layout written for consumers that stage per-ABI trees (the mediaplayer
+workspace's Kotlin and Flutter frontends are the reference consumers):
+
+    <install-root>/arm64-v8a/{include,lib/libavcodec.so, ...}
+    <install-root>/x86_64/{include,lib/...}
+
+Usage (from this repo root):
+    python3 android/build_ffmpeg.py build-all
+    python3 android/build_ffmpeg.py build --abi arm64-v8a
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import urllib.request
+from pathlib import Path
+
+FFMPEG_VERSION = "8.1.3"
+FFMPEG_URL = (
+    "https://github.com/FFmpeg/FFmpeg/archive/refs/tags/"
+    f"n{FFMPEG_VERSION}.tar.gz"
+)
+WORK_DEFAULT = Path("~/mpc-ffmpeg-src").expanduser()  # shared source tree with the other platform builders
+INSTALL_DEFAULT = Path("~/ffmpeg-android").expanduser()
+ANDROID_API = 31
+ABIS = ("arm64-v8a", "x86_64")
+
+
+def fail(message: str) -> None:
+    raise SystemExit(f"error: {message}")
+
+
+def run(command: list[str], cwd: Path | None = None) -> None:
+    print("+", " ".join(str(part) for part in command), flush=True)
+    subprocess.check_call(command, cwd=cwd)
+
+
+def find_ndk() -> Path:
+    sdk = Path(os.environ.get("ANDROID_HOME")
+               or Path("~/Android/sdk").expanduser())
+    ndk_root = sdk / "ndk"
+    if not ndk_root.is_dir():
+        fail(f"no NDK under {ndk_root}")
+    versions = sorted(p for p in ndk_root.iterdir() if p.is_dir())
+    return versions[-1]
+
+
+def toolchain_bin(ndk: Path) -> Path:
+    # The NDK ships a single darwin-x86_64 toolchain (runs on Apple Silicon
+    # via Rosetta); Linux hosts use linux-x86_64.
+    host = "darwin-x86_64" if sys.platform == "darwin" else "linux-x86_64"
+    prebuilt = ndk / "toolchains" / "llvm" / "prebuilt" / host / "bin"
+    if not prebuilt.is_dir():
+        fail(f"NDK prebuilt toolchain not found at {prebuilt}")
+    return prebuilt
+
+
+def fetch(work: Path) -> Path:
+    work.mkdir(parents=True, exist_ok=True)
+    source = work / f"ffmpeg-{FFMPEG_VERSION}"
+    if (source / "configure").is_file():
+        return source
+    archive = work / f"ffmpeg-{FFMPEG_VERSION}.tar.gz"
+    if not archive.is_file():
+        print(f"Downloading {FFMPEG_URL}")
+        urllib.request.urlretrieve(FFMPEG_URL, archive)
+    print(f"Extracting {archive.name}")
+    with tarfile.open(archive) as tar:
+        member_root = tar.getnames()[0].split("/")[0]
+        tar.extractall(work)
+    extracted = work / member_root
+    if extracted != source:
+        extracted.rename(source)
+    return source
+
+
+def build_one(abi: str, work: Path, install_root: Path, ndk: Path,
+              source: Path) -> Path:
+    arch = {"arm64-v8a": "aarch64", "x86_64": "x86_64"}[abi]
+    bin_dir = toolchain_bin(ndk)
+    cc = bin_dir / f"{arch}-linux-android{ANDROID_API}-clang"
+    if not cc.is_file():
+        fail(f"NDK compiler missing: {cc}")
+    prefix = install_root / abi
+    build_dir = work / f"build-android-{abi}"
+    build_dir.mkdir(parents=True, exist_ok=True)
+
+    configure = [
+        str(source / "configure"),
+        f"--prefix={prefix}",
+        f"--cc={cc}",
+        f"--cross-prefix={bin_dir / 'llvm-'}",
+        "--target-os=android",
+        f"--arch={arch}",
+        "--enable-cross-compile",
+        "--enable-shared",
+        "--disable-static",
+        "--disable-programs",
+        "--disable-doc",
+        "--disable-avdevice",
+        "--disable-debug",
+    ]
+    run(configure, cwd=build_dir)
+    jobs = os.cpu_count() or 4
+    run(["make", f"-j{jobs}"], cwd=build_dir)
+    run(["make", "install"], cwd=build_dir)
+    libraries = sorted(p.name for p in (prefix / "lib").glob("*.so"))
+    if not libraries:
+        fail(f"no shared libraries installed into {prefix / 'lib'}")
+    print(f"Installed {abi}: {', '.join(libraries)}")
+    return prefix
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--work", type=Path, default=WORK_DEFAULT,
+                        help="source download/build directory")
+    parser.add_argument("--install-root", type=Path, default=INSTALL_DEFAULT)
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("fetch")
+    build = sub.add_parser("build")
+    build.add_argument("--abi", required=True, choices=ABIS)
+    sub.add_parser("build-all")
+
+    args = parser.parse_args()
+    ndk = find_ndk()
+    print(f"NDK: {ndk}")
+    if args.command == "fetch":
+        fetch(args.work)
+        return 0
+    source = fetch(args.work)
+    if args.command == "build":
+        build_one(args.abi, args.work, args.install_root, ndk, source)
+        return 0
+    for abi in ABIS:
+        build_one(abi, args.work, args.install_root, ndk, source)
+    print(f"All Android FFmpeg ABIs installed under {args.install_root}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

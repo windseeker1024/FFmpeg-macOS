@@ -20,7 +20,9 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-SRC="${1:-$SCRIPT_DIR/ffmpeg-build/install_universal}"
+# The build tree defaults to the repo-root ffmpeg-build/ (this
+# script lives in macos/).
+SRC="${1:-$SCRIPT_DIR/../ffmpeg-build/install_universal}"
 PREFIX="${2:-$HOME/ffmpeg}"
 
 if [ ! -d "$SRC/lib" ]; then
