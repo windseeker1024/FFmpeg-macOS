@@ -438,7 +438,7 @@ VIDEO_DECODERS.extend(name for name in profile.VIDEO_COMPAT_DECODERS.split() if 
 for components, category in [(DEMUXERS, "demuxer"), (PROTOCOLS, "protocol"),
                              (MUXERS, "muxer")]:
     components.extend(name for name in profile.COMPONENTS[category].split() if name not in components)
-SUBTITLE_DECODERS = ["ass", "subrip", "webvtt", "movtext"]
+SUBTITLE_DECODERS = profile.SUBTITLE_DECODERS.split()
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Build configuration

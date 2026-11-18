@@ -89,6 +89,50 @@ def verify_editing_codecs(ffmpeg: Path, generator: str) -> None:
             print(f"{name}: decoded three video frames")
 
 
+def verify_text_subtitles(ffmpeg: Path, generator: str) -> None:
+    with tempfile.TemporaryDirectory(prefix="ffmpeg-subtitles-") as directory:
+        source = Path(directory) / "cue.srt"
+        cue = "Playback subtitle fixture"
+        source.write_text(f"1\n00:00:00,100 --> 00:00:01,000\n{cue}\n\n", encoding="utf-8")
+        cases = [(source, ()), (source, ("-c:s", "text"))]
+        for filename, codec, format_name in (
+            ("cue.ass", "ass", "ass"),
+            ("cue.vtt", "webvtt", "webvtt"),
+            ("cue.mp4", "mov_text", "mp4"),
+        ):
+            path = Path(directory) / filename
+            subprocess.run([
+                generator, "-nostdin", "-v", "error", "-i", str(source),
+                "-c:s", codec, "-f", format_name, str(path),
+            ], check=True)
+            cases.append((path, ()))
+        for path, options in cases:
+            output = subprocess.check_output([
+                str(ffmpeg), "-nostdin", "-v", "error", "-xerror", *options, "-i", str(path),
+                "-map", "0:s:0", "-c:s", "srt", "-f", "srt", "pipe:1",
+            ], text=True)
+            if cue not in output or "00:00:00,100 --> 00:00:01,000" not in output:
+                raise SystemExit(f"{path.name} {options}: expected a timed text cue")
+        print("SubRip, raw text, ASS, WebVTT and MP4 timed text: decoded and timed")
+
+
+def verify_bitmap_subtitles(ffmpeg: Path, generator: str, pgs: Path, dvb: Path) -> None:
+    with tempfile.TemporaryDirectory(prefix="ffmpeg-bitmap-subtitles-") as directory:
+        dvd = Path(directory) / "dvd.mks"
+        subprocess.run([
+            generator, "-nostdin", "-v", "error", "-i", str(pgs), "-map", "0:s:0",
+            "-c:s", "dvdsub", "-frames:s", "1", "-f", "matroska", str(dvd),
+        ], check=True)
+        for name, path, encoder in (("PGS", pgs, "dvdsub"), ("DVD", dvd, "dvdsub"), ("DVB", dvb, "dvbsub")):
+            output = subprocess.check_output([
+                str(ffmpeg), "-nostdin", "-v", "error", "-xerror", "-i", str(path), "-map", "0:s:0",
+                "-c:s", encoder, "-frames:s", "3", "-f", "framecrc", "pipe:1",
+            ], text=True)
+            if not any(line.startswith("0,") and int(line.split(",")[4]) > 100 for line in output.splitlines()):
+                raise SystemExit(f"{name}: expected a decoded bitmap subtitle")
+            print(f"{name}: decoded bitmap subtitle")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("ffmpeg", type=Path, help="FFmpeg executable in the package under test")
@@ -96,6 +140,9 @@ if __name__ == "__main__":
     parser.add_argument("--ape-fixture", type=Path, help="Monkey's Audio input fixture")
     parser.add_argument("--av1-annex-b", type=Path, help="AV1 Annex B input fixture")
     parser.add_argument("--editing-codecs", action="store_true", help="check ProRes, DNxHD, DNxHR and FFV1")
+    parser.add_argument("--text-subtitles", action="store_true", help="check text subtitle decoding and timing")
+    parser.add_argument("--bitmap-subtitles", type=Path, nargs=2, metavar=("PGS_SUP", "DVB_TS"),
+                        help="check bitmap subtitle decoding with PGS and DVB fixtures")
     args = parser.parse_args()
     executable = args.ffmpeg.expanduser().resolve()
     verify(executable, args.fixture_ffmpeg, args.ape_fixture)
@@ -103,3 +150,7 @@ if __name__ == "__main__":
         verify_av1(executable, args.fixture_ffmpeg, args.av1_annex_b)
     if args.editing_codecs:
         verify_editing_codecs(executable, args.fixture_ffmpeg)
+    if args.text_subtitles:
+        verify_text_subtitles(executable, args.fixture_ffmpeg)
+    if args.bitmap_subtitles:
+        verify_bitmap_subtitles(executable, args.fixture_ffmpeg, *args.bitmap_subtitles)

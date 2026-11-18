@@ -11,18 +11,19 @@ AUDIO_COMPAT_DECODERS = (
     "pcm_f32be pcm_f64be pcm_f32le pcm_f64le pcm_alaw pcm_mulaw ape wavpack tta"
 )
 VIDEO_COMPAT_DECODERS = "prores dnxhd ffv1"
+SUBTITLE_DECODERS = "subrip ass webvtt movtext text pgssub dvdsub dvbsub"
 SRT_SYMBOL = "CONFIG_LIBSRT_PROTOCOL"
 
 # Configure names the MP4 text decoder "movtext"; its runtime name is "mov_text".
 COMPONENTS = {
     "demuxer": (
         "mov matroska avi flv mpegps mpegts hls dash rtsp rtp sdp aac mp3 flac "
-        "wav aiff caf ape wv tta ogg asf srt ass webvtt ivf obu av1 mxf"
+        "wav aiff caf ape wv tta ogg asf srt ass webvtt ivf obu av1 mxf sup vobsub"
     ),
     "decoder": (
         "h264 hevc mpeg2video mpeg4 vp8 vp9 av1 libdav1d mjpeg aac mp3 opus vorbis flac "
-        "alac ac3 eac3 dca pcm_s16le subrip ass webvtt movtext "
-        + AUDIO_COMPAT_DECODERS + " " + VIDEO_COMPAT_DECODERS
+        "alac ac3 eac3 dca pcm_s16le "
+        + AUDIO_COMPAT_DECODERS + " " + VIDEO_COMPAT_DECODERS + " " + SUBTITLE_DECODERS
     ),
     "encoder": "aac",
     "muxer": "mp4 mov matroska webm flv mpegts hls dash ogg wav",

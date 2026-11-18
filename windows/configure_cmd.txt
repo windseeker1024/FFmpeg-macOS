@@ -131,10 +131,14 @@
 --enable-decoder=ape
 --enable-decoder=wavpack
 --enable-decoder=tta
---enable-decoder=ass
 --enable-decoder=subrip
+--enable-decoder=ass
 --enable-decoder=webvtt
 --enable-decoder=movtext
+--enable-decoder=text
+--enable-decoder=pgssub
+--enable-decoder=dvdsub
+--enable-decoder=dvbsub
 --enable-encoder=aac
 --enable-encoder=libmp3lame
 --enable-encoder=libopus
@@ -229,6 +233,7 @@
 --enable-demuxer=ivf
 --enable-demuxer=obu
 --enable-demuxer=av1
+--enable-demuxer=vobsub
 --enable-protocol=file
 --enable-protocol=pipe
 --enable-protocol=http
