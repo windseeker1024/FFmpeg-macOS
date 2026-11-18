@@ -12,11 +12,9 @@ mediaplayer workspace's scripts/build_ios.py is the reference consumer):
     <install-root>/iphonesimulator/arm64/{include,lib}
     <install-root>/iphonesimulator/x86_64/{include,lib}
 
-VideoToolbox/AudioToolbox are disabled: the first iOS milestone decodes in
-software (mpc-core hwaccel is macOS-config-gated) and the disabled frameworks
-keep the final Xcode link free of unused Apple dependencies. SecureTransport
-TLS handles HTTPS. Static consumers must link the SDK libxml2 (-lxml2)
-along with Security, CoreFoundation, zlib, bz2 and iconv.
+Device builds enable VideoToolbox. Simulator builds use software video
+decoders. SecureTransport TLS handles HTTPS. Static consumers must link
+dav1d and the SDK libxml2 alongside the enabled Apple frameworks.
 
 Usage (from this repo root):
     python3 ios/build_ffmpeg.py fetch
@@ -56,6 +54,7 @@ DESTINATIONS = {
     "iphonesimulator-x86_64": ("iphonesimulator", "x86_64",
                                "-miphonesimulator-version-min"),
 }
+VIDEOTOOLBOX_HWACCELS = ("h264_videotoolbox", "hevc_videotoolbox")
 
 
 def fail(message: str) -> None:
@@ -101,6 +100,7 @@ def fetch(work: Path) -> Path:
 def build_one(destination: str, work: Path, install_root: Path,
               source: Path | None) -> Path:
     sdk, arch, min_flag = DESTINATIONS[destination]
+    device = sdk == "iphoneos"
     if source is None:
         source = fetch(work)
     if not (source / "configure").is_file():
@@ -108,8 +108,7 @@ def build_one(destination: str, work: Path, install_root: Path,
 
     sdk_path = xcrun("--sdk", sdk, "--show-sdk-path")
     clang = xcrun("--sdk", sdk, "--find", "clang")
-    prefix = install_root / ("iphoneos" if sdk == "iphoneos" else
-                             "iphonesimulator") / arch
+    prefix = install_root / sdk / arch
     build_dir = work / f"build-{destination}"
     build_dir.mkdir(parents=True, exist_ok=True)
 
@@ -135,19 +134,22 @@ def build_one(destination: str, work: Path, install_root: Path,
         # Libraries only: the app links static archives.
         "--disable-programs", "--disable-doc", "--disable-avdevice",
         "--enable-static", "--disable-shared", "--enable-pic",
-        # Apple framework features stay off until the device-verified
-        # VideoToolbox milestone; SecureTransport (https) stays on.
-        "--disable-videotoolbox", "--disable-audiotoolbox",
+        "--disable-audiotoolbox",
         "--enable-securetransport", "--pkg-config=pkg-config", "--pkg-config-flags=--static",
         *profile.configure_flags(),
         "--disable-coreimage", "--disable-opencl", "--disable-metal",
     ]
 
+    if device:
+        configure.extend(("--enable-videotoolbox", "--enable-hwaccel=" + ",".join(VIDEOTOOLBOX_HWACCELS)))
+    else:
+        configure.append("--disable-videotoolbox")
     if arch == "x86_64" and not shutil.which("nasm"):
         configure.append("--disable-x86asm")
     subprocess.run(configure, cwd=build_dir, env=profile.apple_sdk_env(sdk_path, build_dir.resolve(), prefix.resolve() / "lib/pkgconfig"),
                    check=True)
-    profile.verify(build_dir)
+    hardware = ("CONFIG_VIDEOTOOLBOX", *(f"CONFIG_{name.upper()}_HWACCEL" for name in VIDEOTOOLBOX_HWACCELS))
+    profile.verify(build_dir, **({"required": hardware} if device else {"disabled": hardware}))
     jobs = os.cpu_count() or 4
     run(["make", f"-j{jobs}"], cwd=build_dir)
     run(["make", "install"], cwd=build_dir)

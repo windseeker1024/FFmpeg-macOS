@@ -28,12 +28,16 @@ def required_symbols():
             for kind, names in COMPONENTS.items() for name in names.split()]
 
 
-def verify(build_dir):
-    header = (Path(build_dir) / "config_components.h").read_text()
+def verify(build_dir, *, required=(), disabled=()):
+    build_dir = Path(build_dir)
+    header = (build_dir / "config_components.h").read_text() + "\n" + (build_dir / "config.h").read_text()
     enabled = set(re.findall(r"^#define (CONFIG_\w+) 1$", header, re.MULTILINE))
-    missing = sorted(set(required_symbols()) - enabled)
+    missing = sorted((set(required_symbols()) | set(required)) - enabled)
     if missing:
         raise SystemExit("Missing FFmpeg playback components: " + ", ".join(missing))
+    unexpected = sorted(set(disabled) & enabled)
+    if unexpected:
+        raise SystemExit("Unexpected FFmpeg playback components: " + ", ".join(unexpected))
 
 
 def pkg_config_env(*directories):
