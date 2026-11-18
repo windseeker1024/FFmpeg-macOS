@@ -56,14 +56,37 @@ def verify_av1(ffmpeg: Path, fixture_ffmpeg: str, annex_b: Path) -> None:
             ], check=True)
             sources.append((path, format_name))
         for path, format_name in sources:
-            progress = subprocess.check_output([
-                str(ffmpeg), "-nostdin", "-v", "error", "-xerror", "-progress", "pipe:1",
-                "-f", "mov" if format_name == "mp4" else format_name, "-c:v", "libdav1d",
-                "-i", str(path), "-frames:v", "3", "-f", "null", "-",
-            ], text=True)
-            if "frame=3" not in progress.splitlines():
-                raise SystemExit(f"{format_name}: expected three decoded AV1 frames")
+            decode_video(ffmpeg, path, "-f", "mov" if format_name == "mp4" else format_name,
+                         "-c:v", "libdav1d")
             print(f"{format_name}: decoded three AV1 frames with libdav1d")
+
+
+def decode_video(ffmpeg: Path, path: Path, *options: str) -> None:
+    progress = subprocess.check_output([
+        str(ffmpeg), "-nostdin", "-v", "error", "-xerror", "-progress", "pipe:1",
+        *options, "-i", str(path), "-frames:v", "3", "-f", "null", "-",
+    ], text=True)
+    if "frame=3" not in progress.splitlines():
+        raise SystemExit(f"{path.name}: expected three decoded video frames")
+
+
+def verify_editing_codecs(ffmpeg: Path, generator: str) -> None:
+    cases = (
+        ("prores.mov", "192x108", ("-c:v", "prores")),
+        ("dnxhd.mxf", "1920x1080", ("-c:v", "dnxhd", "-b:v", "36M")),
+        ("dnxhr.mov", "320x180", ("-c:v", "dnxhd", "-profile:v", "dnxhr_lb")),
+        ("ffv1.mkv", "192x108", ("-c:v", "ffv1")),
+    )
+    with tempfile.TemporaryDirectory(prefix="ffmpeg-video-") as directory:
+        for name, size, encoder in cases:
+            path = Path(directory) / name
+            subprocess.run([
+                generator, "-nostdin", "-v", "error", "-f", "lavfi",
+                "-i", f"testsrc2=size={size}:rate=25", "-frames:v", "3", "-pix_fmt", "yuv422p",
+                *encoder, "-threads", "2", str(path),
+            ], check=True)
+            decode_video(ffmpeg, path)
+            print(f"{name}: decoded three video frames")
 
 
 if __name__ == "__main__":
@@ -72,8 +95,11 @@ if __name__ == "__main__":
     parser.add_argument("--fixture-ffmpeg", default="ffmpeg", help="FFmpeg with lavfi and audio encoders")
     parser.add_argument("--ape-fixture", type=Path, help="Monkey's Audio input fixture")
     parser.add_argument("--av1-annex-b", type=Path, help="AV1 Annex B input fixture")
+    parser.add_argument("--editing-codecs", action="store_true", help="check ProRes, DNxHD, DNxHR and FFV1")
     args = parser.parse_args()
     executable = args.ffmpeg.expanduser().resolve()
     verify(executable, args.fixture_ffmpeg, args.ape_fixture)
     if args.av1_annex_b:
         verify_av1(executable, args.fixture_ffmpeg, args.av1_annex_b)
+    if args.editing_codecs:
+        verify_editing_codecs(executable, args.fixture_ffmpeg)

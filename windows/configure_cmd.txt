@@ -59,6 +59,9 @@
 --enable-decoder=msmpeg4v3
 --enable-decoder=flv
 --enable-decoder=h263
+--enable-decoder=prores
+--enable-decoder=dnxhd
+--enable-decoder=ffv1
 --enable-hwaccel=h264_d3d11va
 --enable-hwaccel=h264_d3d11va2
 --enable-hwaccel=hevc_d3d11va
