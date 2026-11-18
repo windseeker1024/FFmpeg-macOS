@@ -11,6 +11,10 @@ workspace's Kotlin and Flutter frontends are the reference consumers):
     <install-root>/arm64-v8a/{include,lib/libavcodec.so, ...}
     <install-root>/x86_64/{include,lib/...}
 
+Requires CMake, pkg-config and make. CMake builds static libxml2 (DASH) and
+Mbed TLS (HTTPS/RTMPS) for each ABI and caches the verified source archives
+under <work>/downloads. This FFmpeg configuration enables LGPL version 3.
+
 Usage (from this repo root):
     python3 android/build_ffmpeg.py build-all
     python3 android/build_ffmpeg.py build --abi arm64-v8a
@@ -26,6 +30,9 @@ import sys
 import tarfile
 import urllib.request
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import playback_profile as profile
 
 FFMPEG_VERSION = "8.1.3"
 FFMPEG_URL = (
@@ -97,8 +104,16 @@ def build_one(abi: str, work: Path, install_root: Path, ndk: Path,
     build_dir = work / f"build-android-{abi}"
     build_dir.mkdir(parents=True, exist_ok=True)
 
+    deps = (build_dir / "deps").resolve()
+    deps_build = (build_dir / "deps-build").resolve()
+    jobs = os.cpu_count() or 4
+    run(["cmake", "-S", str(Path(__file__).resolve().parent), "-B", str(deps_build),
+         f"-DCMAKE_TOOLCHAIN_FILE={ndk.resolve()}/build/cmake/android.toolchain.cmake",
+         f"-DANDROID_ABI={abi}", f"-DANDROID_PLATFORM=android-{ANDROID_API}",
+         f"-DARCHIVE_CACHE={work.resolve()}/downloads", f"-DCMAKE_INSTALL_PREFIX={deps}"])
+    run(["cmake", "--build", str(deps_build), "--parallel", str(jobs)])
     configure = [
-        str(source / "configure"),
+        str(source.resolve() / "configure"),
         f"--prefix={prefix}",
         f"--cc={cc}",
         f"--cross-prefix={bin_dir / 'llvm-'}",
@@ -111,9 +126,15 @@ def build_one(abi: str, work: Path, install_root: Path, ndk: Path,
         "--disable-doc",
         "--disable-avdevice",
         "--disable-debug",
+        "--enable-version3", "--enable-mbedtls", "--pkg-config=pkg-config", "--pkg-config-flags=--static",
+        f"--extra-cflags=-I{deps}/include", f"--extra-ldflags=-L{deps}/lib",
+        *profile.configure_flags(),
     ]
-    run(configure, cwd=build_dir)
-    jobs = os.cpu_count() or 4
+    if arch == "x86_64" and not shutil.which("nasm"):
+        configure.append("--disable-x86asm")
+    subprocess.run(configure, cwd=build_dir, env=profile.pkg_config_env(deps / "lib/pkgconfig"),
+                   check=True)
+    profile.verify(build_dir)
     run(["make", f"-j{jobs}"], cwd=build_dir)
     run(["make", "install"], cwd=build_dir)
     libraries = sorted(p.name for p in (prefix / "lib").glob("*.so"))
@@ -140,12 +161,12 @@ def main() -> int:
     if args.command == "fetch":
         fetch(args.work)
         return 0
-    source = fetch(args.work)
+    source = fetch(args.work.resolve())
     if args.command == "build":
-        build_one(args.abi, args.work, args.install_root, ndk, source)
+        build_one(args.abi, args.work.resolve(), args.install_root.resolve(), ndk, source)
         return 0
     for abi in ABIS:
-        build_one(abi, args.work, args.install_root, ndk, source)
+        build_one(abi, args.work.resolve(), args.install_root.resolve(), ndk, source)
     print(f"All Android FFmpeg ABIs installed under {args.install_root}")
     return 0
 

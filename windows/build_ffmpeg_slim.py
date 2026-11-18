@@ -24,6 +24,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import playback_profile as profile
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Components to enable (everything is disabled first via --disable-everything)
 # ─────────────────────────────────────────────────────────────────────────────
@@ -391,6 +394,8 @@ THIRD_PARTY_LIBS = {
     "libfreetype":     False,  # Required for drawtext filter
     "libfontconfig":   False,
     # Network / TLS
+    "libxml2":         True,   # DASH manifest parsing
+    "schannel":        True,   # Native TLS for HTTPS and RTMPS
     "openssl":         False,  # HTTPS (use schannel on Windows instead)
     "gnutls":          False,  # HTTPS alternative
     # Hardware acceleration
@@ -400,6 +405,12 @@ THIRD_PARTY_LIBS = {
     "d3d11va":         True,   # DirectX 11 hardware decoding
     "dxva2":           True,   # DirectX 9 hardware decoding
 }
+
+# The slim build disables FFmpeg defaults, so include every playback requirement.
+for components, category in [(DEMUXERS, "demuxer"), (PROTOCOLS, "protocol"),
+                             (MUXERS, "muxer")]:
+    components.extend(name for name in profile.COMPONENTS[category].split() if name not in components)
+SUBTITLE_DECODERS = ["ass", "subrip", "webvtt"]
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Build configuration
@@ -427,7 +438,7 @@ def build_configure_args() -> list[str]:
     args += ["--enable-shared", "--disable-static"]
 
     # -- disable everything, then selectively enable --
-    args += ["--disable-everything"]
+    args += ["--disable-everything", "--enable-network"]
 
     # -- disable unneeded large modules --
     args += [
@@ -457,7 +468,7 @@ def build_configure_args() -> list[str]:
         args.append(f"--enable-decoder={dec}")
     for enc in VIDEO_ENCODERS:
         args.append(f"--enable-encoder={enc}")
-    for dec in AUDIO_DECODERS:
+    for dec in AUDIO_DECODERS + SUBTITLE_DECODERS:
         args.append(f"--enable-decoder={dec}")
     for enc in AUDIO_ENCODERS:
         args.append(f"--enable-encoder={enc}")
@@ -500,6 +511,10 @@ def generate_msys2_script(configure_args: list[str]) -> str:
     conf_args = list(configure_args)
     conf_args[0] = '"$SRC_DIR/configure"'
     cmd_line = " \\\n  ".join(conf_args)
+
+    symbols = profile.required_symbols()
+    required_lines = "\n".join("    " + " ".join(symbols[i:i + 4])
+                               for i in range(0, len(symbols), 4))
 
     script = r"""#!/bin/bash
 set -e
@@ -552,6 +567,7 @@ done
 #   pacman -S --needed mingw-w64-x86_64-gcc mingw-w64-x86_64-nasm mingw-w64-x86_64-make
 #   pacman -S --needed mingw-w64-x86_64-pkg-config
 # Third-party libraries used by this build:
+#   pacman -S --needed mingw-w64-x86_64-libxml2     # DASH
 #   pacman -S --needed mingw-w64-x86_64-lame        # libmp3lame  (--enable-libmp3lame)
 #   pacman -S --needed mingw-w64-x86_64-libvpx      # libvpx      (--enable-libvpx)
 #   pacman -S --needed mingw-w64-x86_64-libvorbis   # libvorbis   (--enable-libvorbis)
@@ -626,6 +642,17 @@ cd "$BUILD_DIR"
 
 echo "[INFO] Running configure ..."
 {cmd_line}
+
+# Configure can silently drop requested components if a dependency is absent.
+required_components=(
+{required_lines}
+)
+for symbol in "${{required_components[@]}}"; do
+    if ! grep -Fxq "#define $symbol 1" config_components.h; then
+        echo "[ERROR] Missing required FFmpeg component: $symbol" >&2
+        exit 1
+    fi
+done
 
 echo ""
 echo "[INFO] configure done. Building ..."
@@ -714,12 +741,12 @@ def main():
 
     # Write the shell script next to build_slim.py
     script_path = _here / "build_ffmpeg.sh"
-    script_path.write_text(build_script, encoding="utf-8", newline="\n")
+    script_path.write_bytes(build_script.encode("utf-8"))
     print(f"[OK] Shell script written : {script_path}")
 
     # Write the full configure argument list for inspection
     cmd_path = _here / "configure_cmd.txt"
-    cmd_path.write_text("\n".join(configure_args), encoding="utf-8")
+    cmd_path.write_bytes("\r\n".join(configure_args).encode("utf-8"))
     print(f"[OK] Configure args saved : {cmd_path}")
 
     print_component_summary()

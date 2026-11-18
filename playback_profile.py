@@ -1,0 +1,57 @@
+"""Shared playback requirements for FFmpeg 8.1 builds."""
+from __future__ import annotations
+
+import os
+import re
+import shutil
+from pathlib import Path
+
+# FFmpeg names the MP4/MOV demuxer "mov" and the MKV/WebM demuxer "matroska".
+COMPONENTS = {
+    "demuxer": "mov matroska avi flv mpegps mpegts hls dash rtsp rtp sdp aac mp3 flac wav aiff ogg asf srt ass webvtt",
+    "decoder": "h264 hevc mpeg2video mpeg4 vp8 vp9 mjpeg aac mp3 opus vorbis flac alac ac3 eac3 dca pcm_s16le subrip ass webvtt",
+    "muxer": "mp4 mov matroska webm flv mpegts hls dash ogg wav",
+    "protocol": "file pipe http https tls tcp udp rtp rtmp rtmps crypto",
+}
+
+
+def configure_flags():
+    flags = ["--enable-network", "--enable-libxml2"]
+    for kind, names in COMPONENTS.items():
+        flags.append(f"--enable-{kind}={','.join(names.split())}")
+    return flags
+
+
+def required_symbols():
+    return [f"CONFIG_{name.upper()}_{kind.upper()}"
+            for kind, names in COMPONENTS.items() for name in names.split()]
+
+
+def verify(build_dir):
+    header = (Path(build_dir) / "config_components.h").read_text()
+    enabled = set(re.findall(r"^#define (CONFIG_\w+) 1$", header, re.MULTILINE))
+    missing = sorted(set(required_symbols()) - enabled)
+    if missing:
+        raise SystemExit("Missing FFmpeg playback components: " + ", ".join(missing))
+
+
+def pkg_config_env(directory):
+    # A cross build must not pick up libraries targeting the build host.
+    if not shutil.which("pkg-config"):
+        raise SystemExit("Install pkg-config to configure FFmpeg playback dependencies")
+    return {**os.environ, "PKG_CONFIG_PATH": "", "PKG_CONFIG_LIBDIR": str(directory),
+            "PKG_CONFIG_SYSROOT_DIR": ""}
+
+
+def apple_sdk_env(sdk, build_dir):
+    # Xcode ships the headers and linker stub without libxml-2.0.pc.
+    include = Path(sdk) / "usr/include/libxml2"
+    version_header = (include / "libxml/xmlversion.h").read_text()
+    version = re.search(r'^#define LIBXML_DOTTED_VERSION "([^"]+)"', version_header, re.M)[1]
+    directory = Path(build_dir) / "sdk-pkgconfig"
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "libxml-2.0.pc").write_text(
+        f"Name: libxml2\nDescription: Apple SDK XML parser\nVersion: {version}\n"
+        f'Libs: -lxml2\nCflags: -I"{include}"\n'
+    )
+    return pkg_config_env(directory)

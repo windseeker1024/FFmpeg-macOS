@@ -49,6 +49,7 @@ done
 #   pacman -S --needed mingw-w64-x86_64-gcc mingw-w64-x86_64-nasm mingw-w64-x86_64-make
 #   pacman -S --needed mingw-w64-x86_64-pkg-config
 # Third-party libraries used by this build:
+#   pacman -S --needed mingw-w64-x86_64-libxml2     # DASH
 #   pacman -S --needed mingw-w64-x86_64-lame        # libmp3lame  (--enable-libmp3lame)
 #   pacman -S --needed mingw-w64-x86_64-libvpx      # libvpx      (--enable-libvpx)
 #   pacman -S --needed mingw-w64-x86_64-libvorbis   # libvorbis   (--enable-libvorbis)
@@ -131,6 +132,7 @@ echo "[INFO] Running configure ..."
   --enable-shared \
   --disable-static \
   --disable-everything \
+  --enable-network \
   --disable-doc \
   --disable-htmlpages \
   --disable-manpages \
@@ -149,6 +151,8 @@ echo "[INFO] Running configure ..."
   --enable-libopus \
   --enable-libmp3lame \
   --enable-libvorbis \
+  --enable-libxml2 \
+  --enable-schannel \
   --enable-nvenc \
   --enable-amf \
   --enable-mediafoundation \
@@ -222,6 +226,9 @@ echo "[INFO] Running configure ..."
   --enable-decoder=amrwb \
   --enable-decoder=mp2 \
   --enable-decoder=mp2float \
+  --enable-decoder=ass \
+  --enable-decoder=subrip \
+  --enable-decoder=webvtt \
   --enable-encoder=aac \
   --enable-encoder=libmp3lame \
   --enable-encoder=libopus \
@@ -306,6 +313,9 @@ echo "[INFO] Running configure ..."
   --enable-demuxer=m4v \
   --enable-demuxer=mxf \
   --enable-demuxer=vc1 \
+  --enable-demuxer=rtsp \
+  --enable-demuxer=rtp \
+  --enable-demuxer=sdp \
   --enable-protocol=file \
   --enable-protocol=pipe \
   --enable-protocol=http \
@@ -324,6 +334,7 @@ echo "[INFO] Running configure ..."
   --enable-protocol=ftp \
   --enable-protocol=concat \
   --enable-protocol=subfile \
+  --enable-protocol=tls \
   --enable-parser=h264 \
   --enable-parser=hevc \
   --enable-parser=av1 \
@@ -456,6 +467,32 @@ echo "[INFO] Running configure ..."
   --enable-filter=atempo \
   --enable-filter=asetrate \
   --enable-filter=rubberband
+
+# Configure can silently drop requested components if a dependency is absent.
+required_components=(
+    CONFIG_MOV_DEMUXER CONFIG_MATROSKA_DEMUXER CONFIG_AVI_DEMUXER CONFIG_FLV_DEMUXER
+    CONFIG_MPEGPS_DEMUXER CONFIG_MPEGTS_DEMUXER CONFIG_HLS_DEMUXER CONFIG_DASH_DEMUXER
+    CONFIG_RTSP_DEMUXER CONFIG_RTP_DEMUXER CONFIG_SDP_DEMUXER CONFIG_AAC_DEMUXER
+    CONFIG_MP3_DEMUXER CONFIG_FLAC_DEMUXER CONFIG_WAV_DEMUXER CONFIG_AIFF_DEMUXER
+    CONFIG_OGG_DEMUXER CONFIG_ASF_DEMUXER CONFIG_SRT_DEMUXER CONFIG_ASS_DEMUXER
+    CONFIG_WEBVTT_DEMUXER CONFIG_H264_DECODER CONFIG_HEVC_DECODER CONFIG_MPEG2VIDEO_DECODER
+    CONFIG_MPEG4_DECODER CONFIG_VP8_DECODER CONFIG_VP9_DECODER CONFIG_MJPEG_DECODER
+    CONFIG_AAC_DECODER CONFIG_MP3_DECODER CONFIG_OPUS_DECODER CONFIG_VORBIS_DECODER
+    CONFIG_FLAC_DECODER CONFIG_ALAC_DECODER CONFIG_AC3_DECODER CONFIG_EAC3_DECODER
+    CONFIG_DCA_DECODER CONFIG_PCM_S16LE_DECODER CONFIG_SUBRIP_DECODER CONFIG_ASS_DECODER
+    CONFIG_WEBVTT_DECODER CONFIG_MP4_MUXER CONFIG_MOV_MUXER CONFIG_MATROSKA_MUXER
+    CONFIG_WEBM_MUXER CONFIG_FLV_MUXER CONFIG_MPEGTS_MUXER CONFIG_HLS_MUXER
+    CONFIG_DASH_MUXER CONFIG_OGG_MUXER CONFIG_WAV_MUXER CONFIG_FILE_PROTOCOL
+    CONFIG_PIPE_PROTOCOL CONFIG_HTTP_PROTOCOL CONFIG_HTTPS_PROTOCOL CONFIG_TLS_PROTOCOL
+    CONFIG_TCP_PROTOCOL CONFIG_UDP_PROTOCOL CONFIG_RTP_PROTOCOL CONFIG_RTMP_PROTOCOL
+    CONFIG_RTMPS_PROTOCOL CONFIG_CRYPTO_PROTOCOL
+)
+for symbol in "${required_components[@]}"; do
+    if ! grep -Fxq "#define $symbol 1" config_components.h; then
+        echo "[ERROR] Missing required FFmpeg component: $symbol" >&2
+        exit 1
+    fi
+done
 
 echo ""
 echo "[INFO] configure done. Building ..."

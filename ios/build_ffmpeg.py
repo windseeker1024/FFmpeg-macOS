@@ -15,7 +15,8 @@ mediaplayer workspace's scripts/build_ios.py is the reference consumer):
 VideoToolbox/AudioToolbox are disabled: the first iOS milestone decodes in
 software (mpc-core hwaccel is macOS-config-gated) and the disabled frameworks
 keep the final Xcode link free of unused Apple dependencies. SecureTransport
-TLS stays enabled so https HLS/DASH works; zlib/bz2/iconv come from the SDK.
+TLS handles HTTPS. Static consumers must link the SDK libxml2 (-lxml2)
+along with Security, CoreFoundation, zlib, bz2 and iconv.
 
 Usage (from this repo root):
     python3 ios/build_ffmpeg.py fetch
@@ -33,6 +34,9 @@ import sys
 import tarfile
 import urllib.request
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import playback_profile as profile
 
 FFMPEG_VERSION = "8.1.3"
 FFMPEG_URL = (
@@ -115,7 +119,7 @@ def build_one(destination: str, work: Path, install_root: Path,
     min_version = f"{min_flag}={MIN_IOS_VERSION}"
 
     configure = [
-        str(source / "configure"),
+        str(source.resolve() / "configure"),
         f"--prefix={prefix}",
         "--enable-cross-compile",
         f"--arch={arch}",
@@ -130,10 +134,15 @@ def build_one(destination: str, work: Path, install_root: Path,
         # Apple framework features stay off until the device-verified
         # VideoToolbox milestone; SecureTransport (https) stays on.
         "--disable-videotoolbox", "--disable-audiotoolbox",
+        "--enable-securetransport", "--pkg-config=pkg-config", *profile.configure_flags(),
         "--disable-coreimage", "--disable-opencl", "--disable-metal",
     ]
 
-    run(configure, cwd=build_dir)
+    if arch == "x86_64" and not shutil.which("nasm"):
+        configure.append("--disable-x86asm")
+    subprocess.run(configure, cwd=build_dir, env=profile.apple_sdk_env(sdk_path, build_dir.resolve()),
+                   check=True)
+    profile.verify(build_dir)
     jobs = os.cpu_count() or 4
     run(["make", f"-j{jobs}"], cwd=build_dir)
     run(["make", "install"], cwd=build_dir)
@@ -168,11 +177,11 @@ def main() -> int:
         fetch(args.work)
         return 0
     if args.command == "build":
-        build_one(args.destination, args.work, args.install_root, args.source)
+        build_one(args.destination, args.work.resolve(), args.install_root.resolve(), args.source)
         return 0
     source = fetch(args.work)
     for destination in ("iphoneos-arm64", "iphonesimulator-arm64"):
-        build_one(destination, args.work, args.install_root, source)
+        build_one(destination, args.work.resolve(), args.install_root.resolve(), source)
     print(f"All iOS FFmpeg destinations installed under {args.install_root}")
     return 0
 

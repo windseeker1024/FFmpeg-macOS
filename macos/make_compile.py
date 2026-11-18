@@ -22,12 +22,8 @@ import subprocess
 import sys
 import os
 
-
-def execute(command: str, check: bool = True):
-    print(f"Execute: {command}.")
-    result = subprocess.run(command, shell=True)
-    if check and result.returncode != 0:
-        sys.exit(f"Command failed (exit {result.returncode}): {command}")
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+import playback_profile as profile
 
 
 if __name__ == "__main__":
@@ -46,38 +42,22 @@ if __name__ == "__main__":
     # probes and make, the explicit cc flag pins compile AND link deterministically.
     os.environ["MACOSX_DEPLOYMENT_TARGET"] = args.macos_min
 
-    def clean():
-        # Best-effort: distclean implies `make clean` and fails harmlessly
-        # on a pristine (never configured) tree.
-        print("Clean project.")
-        execute(f"cd {ffmpeg_dir} && make distclean", check=False)
-
-
-    def make(arch: str):
-        n_cpu = cpu_count()
-        print("Configure project.")
-        # --disable-ffplay keeps both passes symmetric: SDL2 from brew is
-        # detected in the native arm64 pass but not in the x86_64 cross
-        # pass, so without this the arm64 tree gets an ffplay the x86_64
-        # tree lacks, and the universal merge has no counterpart for it.
-        execute(
-            f"cd {ffmpeg_dir} && ./configure --enable-cross-compile "
-            f"--prefix={target_dir / ('install_' + arch + '/')} "
-            f"--enable-shared --disable-static --arch={arch} "
-            f"--cc='clang -arch {arch} -mmacosx-version-min={args.macos_min}' --disable-x86asm --disable-doc "
-            f"--disable-ffplay "
-            f"--disable-devices --disable-xlib --disable-libxcb "
-            f"--enable-videotoolbox --enable-audiotoolbox"
-        )
-        print(f"Make project ({n_cpu} threads).")
-        execute(f"cd {ffmpeg_dir} && make -j{n_cpu}")
-        print(f"Install project.")
-        execute(f"cd {ffmpeg_dir} && make install")
-
-
-    print("----------arm64----------")
-    clean()
-    make("arm64")
-    print("----------x86_64----------")
-    clean()
-    make("x86_64")
+    sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"],
+                                  text=True).strip()
+    for arch in ("arm64", "x86_64"):
+        if (ffmpeg_dir / "ffbuild/config.mak").is_file():
+            subprocess.run(["make", "distclean"], cwd=ffmpeg_dir, check=True)
+        env = profile.apple_sdk_env(sdk, target_dir)
+        subprocess.run([
+            "./configure", "--enable-cross-compile",
+            f"--prefix={target_dir / ('install_' + arch)}",
+            "--enable-shared", "--disable-static", f"--arch={arch}",
+            f"--cc=clang -arch {arch} -mmacosx-version-min={args.macos_min}",
+            f"--sysroot={sdk}", "--pkg-config=pkg-config", "--disable-x86asm",
+            "--disable-doc", "--disable-debug", "--disable-ffplay", "--disable-devices",
+            "--disable-xlib", "--disable-libxcb", "--enable-videotoolbox",
+            "--enable-audiotoolbox", "--enable-securetransport", *profile.configure_flags(),
+        ], cwd=ffmpeg_dir, env=env, check=True)
+        profile.verify(ffmpeg_dir)
+        subprocess.run(["make", f"-j{cpu_count()}"], cwd=ffmpeg_dir, env=env, check=True)
+        subprocess.run(["make", "install"], cwd=ffmpeg_dir, env=env, check=True)

@@ -7,6 +7,7 @@
 --enable-shared
 --disable-static
 --disable-everything
+--enable-network
 --disable-doc
 --disable-htmlpages
 --disable-manpages
@@ -25,6 +26,8 @@
 --enable-libopus
 --enable-libmp3lame
 --enable-libvorbis
+--enable-libxml2
+--enable-schannel
 --enable-nvenc
 --enable-amf
 --enable-mediafoundation
@@ -98,6 +101,9 @@
 --enable-decoder=amrwb
 --enable-decoder=mp2
 --enable-decoder=mp2float
+--enable-decoder=ass
+--enable-decoder=subrip
+--enable-decoder=webvtt
 --enable-encoder=aac
 --enable-encoder=libmp3lame
 --enable-encoder=libopus
@@ -182,6 +188,9 @@
 --enable-demuxer=m4v
 --enable-demuxer=mxf
 --enable-demuxer=vc1
+--enable-demuxer=rtsp
+--enable-demuxer=rtp
+--enable-demuxer=sdp
 --enable-protocol=file
 --enable-protocol=pipe
 --enable-protocol=http
@@ -200,6 +209,7 @@
 --enable-protocol=ftp
 --enable-protocol=concat
 --enable-protocol=subfile
+--enable-protocol=tls
 --enable-parser=h264
 --enable-parser=hevc
 --enable-parser=av1

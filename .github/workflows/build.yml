@@ -19,8 +19,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-11
-            tag: n5.0.1
+          - os: macos-15
+            tag: n8.1.3
     steps:
       - name: CleanOldArtifact
         uses: kolpav/purge-artifacts-action@v1
@@ -28,12 +28,8 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           expire-in: 15days
 
-      - name: Install Dependence
-        id: install-dependence
-        shell: pwsh
-        run: |
-          /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-          brew install nasm
+      - name: Install build dependencies
+        run: command -v pkg-config || brew install pkgconf
 
       - name: CheckOut
         id: checkout
@@ -48,13 +44,19 @@ jobs:
 
       - name: Build project
         id: build
-        shell: pwsh
+        shell: bash
         run: |
-          python3 macos/make_compile.py --ffmpeg_dir ffmpeg --target_dir ffmpeg
-          python3 macos/make_universal.py --dir ffmpeg
-          python3 macos/package.py --dir ffmpeg --tag ${{ matrix.tag }}
+          bash macos/build_mac.sh ffmpeg ffmpeg-build
+          python3 macos/package.py --dir ffmpeg-build --tag ${{ matrix.tag }}
 
-      - uses: actions/upload-artifact@v2
+      - name: Decode a segmented DASH presentation
+        shell: bash
+        run: |
+          ffmpeg="$PWD/ffmpeg-build/install_universal/bin/ffmpeg"
+          "$ffmpeg" -v error -f rawvideo -pixel_format yuv420p -video_size 160x90 -framerate 10 -i /dev/zero -t 1 -c:v mpeg4 -f dash "$RUNNER_TEMP/test.mpd"
+          "$ffmpeg" -v error -xerror -i "$RUNNER_TEMP/test.mpd" -frames:v 1 -f null -
+
+      - uses: actions/upload-artifact@v4
         with:
           name: FFmpeg-${{ matrix.tag }}
           path: ${{ github.workspace }}/*.zip

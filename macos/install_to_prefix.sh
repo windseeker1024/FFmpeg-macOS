@@ -81,10 +81,11 @@ else
     echo "  OK   pkgconfig libavcodec=$PC_VERSION"
 fi
 
-if [ -x "$PREFIX/bin/ffprobe" ]; then
-    echo "  OK   $(HOME= "$PREFIX/bin/ffprobe" -version 2>&1 | head -1)"
+if demuxers=$("$PREFIX/bin/ffprobe" -hide_banner -demuxers) &&
+   awk '$1 == "D" && $2 == "dash" { dash=1 } $1 == "D" && $2 == "hls" { hls=1 } END { exit !(dash && hls) }' <<< "$demuxers"; then
+    echo "  OK   ffprobe loaded HLS and DASH demuxers"
 else
-    echo "  FAIL bin/ffprobe missing or not executable"
+    echo "  FAIL installed ffprobe could not load HLS and DASH"
     FAIL=1
 fi
 
