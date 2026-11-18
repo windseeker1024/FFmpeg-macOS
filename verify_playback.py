@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Decode audio fixtures headlessly with the FFmpeg package under test."""
+"""Decode playback fixtures headlessly with the FFmpeg package under test."""
 
 from __future__ import annotations
 
@@ -44,10 +44,36 @@ def verify(ffmpeg: Path, fixture_ffmpeg: str, ape: Path | None) -> None:
         decode_audio(ffmpeg, ape)
 
 
+def verify_av1(ffmpeg: Path, fixture_ffmpeg: str, annex_b: Path) -> None:
+    with tempfile.TemporaryDirectory(prefix="ffmpeg-av1-") as directory:
+        sources = [(annex_b, "av1")]
+        for format_name in ("ivf", "obu", "mp4"):
+            path = Path(directory) / f"sample.{format_name}"
+            subprocess.run([
+                fixture_ffmpeg, "-nostdin", "-v", "error", "-f", "av1", "-c:v", "libdav1d",
+                "-i", str(annex_b), "-map", "0:v:0", "-c:v", "copy", "-frames:v", "8",
+                "-f", format_name, str(path),
+            ], check=True)
+            sources.append((path, format_name))
+        for path, format_name in sources:
+            progress = subprocess.check_output([
+                str(ffmpeg), "-nostdin", "-v", "error", "-xerror", "-progress", "pipe:1",
+                "-f", "mov" if format_name == "mp4" else format_name, "-c:v", "libdav1d",
+                "-i", str(path), "-frames:v", "3", "-f", "null", "-",
+            ], text=True)
+            if "frame=3" not in progress.splitlines():
+                raise SystemExit(f"{format_name}: expected three decoded AV1 frames")
+            print(f"{format_name}: decoded three AV1 frames with libdav1d")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("ffmpeg", type=Path, help="FFmpeg executable in the package under test")
     parser.add_argument("--fixture-ffmpeg", default="ffmpeg", help="FFmpeg with lavfi and audio encoders")
     parser.add_argument("--ape-fixture", type=Path, help="Monkey's Audio input fixture")
+    parser.add_argument("--av1-annex-b", type=Path, help="AV1 Annex B input fixture")
     args = parser.parse_args()
-    verify(args.ffmpeg.expanduser().resolve(), args.fixture_ffmpeg, args.ape_fixture)
+    executable = args.ffmpeg.expanduser().resolve()
+    verify(executable, args.fixture_ffmpeg, args.ape_fixture)
+    if args.av1_annex_b:
+        verify_av1(executable, args.fixture_ffmpeg, args.av1_annex_b)

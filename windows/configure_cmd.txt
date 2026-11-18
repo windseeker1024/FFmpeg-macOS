@@ -223,6 +223,9 @@
 --enable-demuxer=ape
 --enable-demuxer=wv
 --enable-demuxer=tta
+--enable-demuxer=ivf
+--enable-demuxer=obu
+--enable-demuxer=av1
 --enable-protocol=file
 --enable-protocol=pipe
 --enable-protocol=http

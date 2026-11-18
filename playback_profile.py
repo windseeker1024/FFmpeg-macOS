@@ -16,7 +16,7 @@ SRT_SYMBOL = "CONFIG_LIBSRT_PROTOCOL"
 COMPONENTS = {
     "demuxer": (
         "mov matroska avi flv mpegps mpegts hls dash rtsp rtp sdp aac mp3 flac "
-        "wav aiff caf ape wv tta ogg asf srt ass webvtt"
+        "wav aiff caf ape wv tta ogg asf srt ass webvtt ivf obu av1"
     ),
     "decoder": (
         "h264 hevc mpeg2video mpeg4 vp8 vp9 av1 libdav1d mjpeg aac mp3 opus vorbis flac "
