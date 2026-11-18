@@ -180,6 +180,20 @@ echo "[INFO] Running configure ..."
   --enable-decoder=msmpeg4v3 \
   --enable-decoder=flv \
   --enable-decoder=h263 \
+  --enable-hwaccel=h264_d3d11va \
+  --enable-hwaccel=h264_d3d11va2 \
+  --enable-hwaccel=hevc_d3d11va \
+  --enable-hwaccel=hevc_d3d11va2 \
+  --enable-hwaccel=vp9_d3d11va \
+  --enable-hwaccel=vp9_d3d11va2 \
+  --enable-hwaccel=av1_d3d11va \
+  --enable-hwaccel=av1_d3d11va2 \
+  --enable-hwaccel=mpeg2_d3d11va \
+  --enable-hwaccel=mpeg2_d3d11va2 \
+  --enable-hwaccel=vc1_d3d11va \
+  --enable-hwaccel=vc1_d3d11va2 \
+  --enable-hwaccel=wmv3_d3d11va \
+  --enable-hwaccel=wmv3_d3d11va2 \
   --enable-encoder=libx264 \
   --enable-encoder=libx265 \
   --enable-encoder=libvpx_vp8 \
@@ -485,7 +499,10 @@ required_components=(
     CONFIG_DASH_MUXER CONFIG_OGG_MUXER CONFIG_WAV_MUXER CONFIG_FILE_PROTOCOL
     CONFIG_PIPE_PROTOCOL CONFIG_HTTP_PROTOCOL CONFIG_HTTPS_PROTOCOL CONFIG_TLS_PROTOCOL
     CONFIG_TCP_PROTOCOL CONFIG_UDP_PROTOCOL CONFIG_RTP_PROTOCOL CONFIG_RTMP_PROTOCOL
-    CONFIG_RTMPS_PROTOCOL CONFIG_CRYPTO_PROTOCOL
+    CONFIG_RTMPS_PROTOCOL CONFIG_CRYPTO_PROTOCOL CONFIG_H264_D3D11VA_HWACCEL CONFIG_H264_D3D11VA2_HWACCEL
+    CONFIG_HEVC_D3D11VA_HWACCEL CONFIG_HEVC_D3D11VA2_HWACCEL CONFIG_VP9_D3D11VA_HWACCEL CONFIG_VP9_D3D11VA2_HWACCEL
+    CONFIG_AV1_D3D11VA_HWACCEL CONFIG_AV1_D3D11VA2_HWACCEL CONFIG_MPEG2_D3D11VA_HWACCEL CONFIG_MPEG2_D3D11VA2_HWACCEL
+    CONFIG_VC1_D3D11VA_HWACCEL CONFIG_VC1_D3D11VA2_HWACCEL CONFIG_WMV3_D3D11VA_HWACCEL CONFIG_WMV3_D3D11VA2_HWACCEL
 )
 for symbol in "${required_components[@]}"; do
     if ! grep -Fxq "#define $symbol 1" config_components.h; then

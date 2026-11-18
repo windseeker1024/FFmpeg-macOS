@@ -57,6 +57,14 @@ VIDEO_DECODERS = [
     "h263",          # H.263
 ]
 
+# FFmpeg 8.1 gates both D3D11 pixel formats on the legacy accelerator.
+# Enable the legacy gate and the hardware-device variant for each codec.
+D3D11VA_HWACCELS = [
+    f"{codec}_{backend}"
+    for codec in ("h264", "hevc", "vp9", "av1", "mpeg2", "vc1", "wmv3")
+    for backend in ("d3d11va", "d3d11va2")
+]
+
 # Video encoders
 VIDEO_ENCODERS = [
     "libx264",       # H.264 (requires --enable-libx264)
@@ -466,6 +474,8 @@ def build_configure_args() -> list[str]:
     # -- components --
     for dec in VIDEO_DECODERS:
         args.append(f"--enable-decoder={dec}")
+    if THIRD_PARTY_LIBS["d3d11va"]:
+        args.extend(f"--enable-hwaccel={name}" for name in D3D11VA_HWACCELS)
     for enc in VIDEO_ENCODERS:
         args.append(f"--enable-encoder={enc}")
     for dec in AUDIO_DECODERS + SUBTITLE_DECODERS:
@@ -513,6 +523,10 @@ def generate_msys2_script(configure_args: list[str]) -> str:
     cmd_line = " \\\n  ".join(conf_args)
 
     symbols = profile.required_symbols()
+    symbols.extend(
+        f"CONFIG_{name.upper()}_HWACCEL" for name in D3D11VA_HWACCELS
+        if f"--enable-hwaccel={name}" in configure_args
+    )
     required_lines = "\n".join("    " + " ".join(symbols[i:i + 4])
                                for i in range(0, len(symbols), 4))
 
@@ -717,6 +731,10 @@ def main():
         print_component_summary()
         print("--- Video decoders ---")
         for x in VIDEO_DECODERS:   print(f"  {x}")
+        if THIRD_PARTY_LIBS["d3d11va"]:
+            print("--- D3D11VA hardware decoders ---")
+            for name in D3D11VA_HWACCELS:
+                print(f"  {name}")
         print("--- Video encoders ---")
         for x in VIDEO_ENCODERS:   print(f"  {x}")
         print("--- Audio decoders ---")
