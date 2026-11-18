@@ -75,7 +75,6 @@ VIDEO_ENCODERS = [
     "libx265",       # H.265 (requires --enable-libx265)
     "libvpx_vp8",    # VP8 (requires --enable-libvpx)
     "libvpx_vp9",    # VP9 (requires --enable-libvpx)
-    "libsvtav1",     # AV1 (requires --enable-libsvtav1)
     "mpeg4",         # MPEG-4 Part 2
     "mpeg2video",    # MPEG-2 Video
     "mjpeg",         # Motion JPEG
@@ -89,8 +88,6 @@ VIDEO_ENCODERS = [
     "h264_nvenc",    # NVIDIA NVENC H.264
     "hevc_nvenc",    # NVIDIA NVENC HEVC
     "av1_nvenc",     # NVIDIA NVENC AV1
-    "h264_qsv",      # Intel QSV H.264
-    "hevc_qsv",      # Intel QSV HEVC
 ]
 
 # Audio decoders
@@ -386,7 +383,6 @@ AUDIO_FILTERS = [
     "areverse",      # Reverse playback
     "atempo",        # Time-stretch (pitch-preserved)
     "asetrate",      # Set sample rate
-    "rubberband",    # High-quality time-stretch/pitch (requires --enable-librubberband)
 ]
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -400,7 +396,6 @@ THIRD_PARTY_LIBS = {
     "libopus":         True,   # Opus encoding
     "libmp3lame":      True,   # MP3 encoding
     "libvorbis":       True,   # Vorbis encoding
-    "libsvtav1":       False,  # AV1 encoding (large, optional)
     # Subtitle / font rendering
     "libass":          False,  # ASS subtitle rendering
     "libfreetype":     False,  # Required for drawtext filter
@@ -419,6 +414,24 @@ THIRD_PARTY_LIBS = {
     "dxva2":           True,   # DirectX 9 hardware decoding
 }
 
+SDK_LIBRARIES = ("libdav1d", "libxml2", "schannel", "d3d11va", "dxva2")
+TOOL_FEATURES = {
+    "qsv": ("libvpl", "encoder", ("h264_qsv", "hevc_qsv")),
+    "svt-av1": ("libsvtav1", "encoder", ("libsvtav1",)),
+    "rubberband": ("librubberband", "filter", ("rubberband",)),
+}
+
+
+def tool_feature_args(name: str) -> list[str]:
+    library, kind, components = TOOL_FEATURES[name]
+    return [f"--enable-{library}", *(f"--enable-{kind}={component}" for component in components)]
+
+
+def tool_feature_symbols(name: str) -> list[str]:
+    library, kind, components = TOOL_FEATURES[name]
+    return [f"CONFIG_{library.upper()}", *(f"CONFIG_{component.upper()}_{kind.upper()}" for component in components)]
+
+
 # The slim build disables FFmpeg defaults, so include every playback requirement.
 AUDIO_DECODERS.extend(name for name in profile.AUDIO_COMPAT_DECODERS.split() if name not in AUDIO_DECODERS)
 for components, category in [(DEMUXERS, "demuxer"), (PROTOCOLS, "protocol"),
@@ -430,11 +443,12 @@ SUBTITLE_DECODERS = ["ass", "subrip", "webvtt", "movtext"]
 # Build configuration
 # ─────────────────────────────────────────────────────────────────────────────
 
-def build_configure_args() -> list[str]:
+def build_configure_args(build_profile: str = "tools") -> list[str]:
+    sdk = build_profile == "sdk"
     args = ["./configure"]
 
     # -- install prefix (resolved at runtime by the $PREFIX shell variable) --
-    args += ["--prefix=$PREFIX"]
+    args += ['"--prefix=$PREFIX"']
 
     # -- target architecture --
     args += [
@@ -442,11 +456,12 @@ def build_configure_args() -> list[str]:
         "--target-os=mingw32",
     ]
 
-    # -- License (libx264/265 require GPL) --
-    if THIRD_PARTY_LIBS.get("libx264") or THIRD_PARTY_LIBS.get("libx265"):
-        args += ["--enable-gpl", "--enable-version3"]
+    args.append("--disable-nonfree")
+    if sdk:
+        args += ["--disable-gpl", "--disable-version3", "--disable-autodetect",
+                 "--disable-programs", "--disable-avdevice"]
     else:
-        args += ["--enable-lgpl"]
+        args += ["--enable-gpl", "--enable-version3", "--disable-ffplay"]
 
     # -- shared / static --
     args += ["--enable-shared", "--disable-static"]
@@ -466,15 +481,18 @@ def build_configure_args() -> list[str]:
         "--disable-outdevs",
         "--enable-optimizations",
         "--enable-runtime-cpudetect",
-        '"--extra-cflags=-O2 -I${X264_PREFIX}/include -I${X265_PREFIX}/include -I${OPUS_PREFIX}/include"',
-        '"--extra-ldflags=-L${X264_PREFIX}/lib -L${X265_PREFIX}/lib -L${OPUS_PREFIX}/lib"',
     ]
+    if not sdk:
+        args += [
+            '"--extra-cflags=-O2 -I${X264_PREFIX}/include -I${X265_PREFIX}/include -I${OPUS_PREFIX}/include"',
+            '"--extra-ldflags=-L${X264_PREFIX}/lib -L${X265_PREFIX}/lib -L${OPUS_PREFIX}/lib"',
+        ]
 
     # -- NASM is auto-detected; no --enable-nasm needed --
 
     # -- third-party libraries --
     for lib, enabled in THIRD_PARTY_LIBS.items():
-        if enabled:
+        if enabled and (not sdk or lib in SDK_LIBRARIES):
             args.append(f"--enable-{lib}")
 
     # -- components --
@@ -482,11 +500,11 @@ def build_configure_args() -> list[str]:
         args.append(f"--enable-decoder={dec}")
     if THIRD_PARTY_LIBS["d3d11va"]:
         args.extend(f"--enable-hwaccel={name}" for name in D3D11VA_HWACCELS)
-    for enc in VIDEO_ENCODERS:
-        args.append(f"--enable-encoder={enc}")
+    if not sdk:
+        args.extend(f"--enable-encoder={enc}" for enc in VIDEO_ENCODERS)
     for dec in AUDIO_DECODERS + SUBTITLE_DECODERS:
         args.append(f"--enable-decoder={dec}")
-    for enc in AUDIO_ENCODERS:
+    for enc in profile.COMPONENTS["encoder"].split() if sdk else AUDIO_ENCODERS:
         args.append(f"--enable-encoder={enc}")
     for mux in MUXERS:
         args.append(f"--enable-muxer={mux}")
@@ -498,10 +516,8 @@ def build_configure_args() -> list[str]:
         args.append(f"--enable-parser={parser}")
     for bsf in BSFS:
         args.append(f"--enable-bsf={bsf}")
-    for flt in VIDEO_FILTERS:
-        args.append(f"--enable-filter={flt}")
-    for flt in AUDIO_FILTERS:
-        args.append(f"--enable-filter={flt}")
+    filters = profile.COMPONENTS["filter"].split() if sdk else VIDEO_FILTERS + AUDIO_FILTERS
+    args.extend(f"--enable-filter={name}" for name in filters)
 
     return args
 
@@ -529,14 +545,27 @@ def d3d12va_configure_args(enabled: bool) -> list[str]:
 
 def generate_msys2_script(
     configure_args: list[str], enable_d3d12va: bool = False, enable_srt: bool = False,
+    build_profile: str = "tools", features: tuple[str, ...] = (),
 ) -> str:
     """Generate the MSYS2 shell script with runtime build options."""
-    # Replace "./configure" with "$SRC_DIR/configure"
-    conf_args = list(configure_args)
-    conf_args[0] = '"$SRC_DIR/configure"'
-    conf_args.extend(('"${d3d12va_options[@]}"', '"${srt_options[@]}"'))
+    sdk_args = build_configure_args("sdk")
+    conf_args = ['"$SRC_DIR/configure"']
+    conf_args.extend(arg for arg in configure_args[1:] if arg in sdk_args)
+    conf_args.extend(('"${profile_options[@]}"', '"${d3d12va_options[@]}"',
+                      '"${srt_options[@]}"', '"${feature_options[@]}"'))
     cmd_line = " \\\n  ".join(conf_args)
-
+    tool_options = "\n".join("        " + arg for arg in configure_args if arg not in sdk_args)
+    sdk_options = "\n".join("        " + arg for arg in sdk_args if arg not in configure_args)
+    feature_cases = "\n".join(
+        f'        --{name})\n            features+=("{name}"); shift ;;'
+        for name in TOOL_FEATURES
+    )
+    feature_options = "\n".join(
+        f'        {name})\n'
+        f'            feature_options+=({" ".join(tool_feature_args(name))})\n'
+        f'            feature_required+=({" ".join(tool_feature_symbols(name))}) ;;'
+        for name in TOOL_FEATURES
+    )
     symbols = profile.required_symbols()
     symbols.extend(
         f"CONFIG_{name.upper()}_HWACCEL" for name in D3D11VA_HWACCELS
@@ -555,21 +584,28 @@ set -e
 
 d3d12va={str(enable_d3d12va).lower()}
 srt={str(enable_srt).lower()}
+build_profile={build_profile}
+features=({" ".join(features)})
 """ + r"""
 # -- locate script directory (follows symlinks) --
 SCRIPT_DIR=$(dirname "$(realpath "$0")")
 
 # -- default paths (relative to script directory) --
 SRC_DIR="${SCRIPT_DIR}/ffmpeg"
-BUILD_DIR="${SCRIPT_DIR}/build-ffmpeg"
+BUILD_DIR=""
 PREFIX=""   # set after BUILD_DIR is finalised (see below)
 X264_PREFIX="${SCRIPT_DIR}/build-x264/install"  # default: sibling build-x264/install
 X265_PREFIX="${SCRIPT_DIR}/build-x265/install"  # default: sibling build-x265/install
 OPUS_PREFIX="${SCRIPT_DIR}/build-opus/install"  # default: sibling build-opus/install
 
 # -- parse command-line arguments --
+""" + f"""
 while [[ $# -gt 0 ]]; do
     case "$1" in
+        --profile)
+            build_profile="$2"; shift 2 ;;
+{feature_cases}
+""" + r"""
         --src-dir)
             SRC_DIR="$2"; shift 2 ;;
         --build-dir)
@@ -587,23 +623,42 @@ while [[ $# -gt 0 ]]; do
         --srt)
             srt=true; shift ;;
         -h|--help)
-            echo "Usage: $0 [--src-dir DIR] [--build-dir DIR] [--prefix DIR] [--x264-prefix DIR] [--x265-prefix DIR] [--opus-prefix DIR] [--d3d12va] [--srt]"
+            echo "Usage: $0 [--src-dir DIR] [--build-dir DIR] [--prefix DIR] [--x264-prefix DIR] [--x265-prefix DIR] [--opus-prefix DIR] [--d3d12va] [--srt] [--profile tools|sdk]"
             echo "  --src-dir      FFmpeg source directory  (default: \${SCRIPT_DIR}/ffmpeg)"
-            echo "  --build-dir    Build output directory   (default: \${SCRIPT_DIR}/build-ffmpeg)"
+            echo "  --build-dir    Build output directory   (default depends on the profile)"
             echo "  --prefix       Install prefix           (default: \${BUILD_DIR}/install)"
             echo "  --x264-prefix  x264 install prefix      (default: \${SCRIPT_DIR}/build-x264/install)"
             echo "  --x265-prefix  x265 install prefix      (default: \${SCRIPT_DIR}/build-x265/install)"
             echo "  --opus-prefix  opus install prefix      (default: \${SCRIPT_DIR}/build-opus/install)"
             echo "  --d3d12va      Include D3D12VA hardware decoders"
             echo "  --srt          Include SRT (requires mingw-w64-x86_64-srt)"
+            echo "  --profile      tools (GPL) or sdk (LGPL and libraries only)"
+            echo "  --qsv          Enable Intel oneVPL encoders (tools profile)"
+            echo "  --svt-av1      Enable the SVT-AV1 encoder (tools profile)"
+            echo "  --rubberband   Enable the Rubber Band filter (tools profile)"
             exit 0 ;;
         *)
             echo "[WARN] Unknown argument: $1"; shift ;;
     esac
 done
 
-# -- resolve PREFIX default after BUILD_DIR is known --
-[[ -z "$PREFIX" ]] && PREFIX="${BUILD_DIR}/install"
+case "$build_profile" in
+    tools) BUILD_DIR="${BUILD_DIR:-${SCRIPT_DIR}/build-ffmpeg}" ;;
+    sdk)
+        BUILD_DIR="${BUILD_DIR:-${SCRIPT_DIR}/build-ffmpeg-sdk}"
+        if (( ${#features[@]} )); then
+            echo "[ERROR] QSV, SVT-AV1 and Rubber Band require the tools profile" >&2
+            exit 1
+        fi ;;
+    *)
+        echo "[ERROR] Unknown build profile: $build_profile" >&2
+        exit 1 ;;
+esac
+PREFIX="${PREFIX:-${BUILD_DIR}/install}"
+if [[ "$build_profile" == sdk && -f "$PREFIX/bin/ffmpeg.exe" ]]; then
+    echo "[ERROR] Choose an SDK prefix without a prior tools install" >&2
+    exit 1
+fi
 
 # -- use MinGW-w64 toolchain (not Cygwin GCC) --
 # Required packages (install once inside any MSYS2 shell):
@@ -625,6 +680,7 @@ export PATH="/mingw64/bin:$PATH"
 
 """ + f"""
 echo "===== FFmpeg slim build (MSYS2/MinGW-w64) ====="
+echo "[INFO] Profile     : $build_profile"
 echo "[INFO] Source dir  : $SRC_DIR"
 echo "[INFO] Build dir   : $BUILD_DIR"
 echo "[INFO] Install dir : $PREFIX"
@@ -647,38 +703,40 @@ if [[ ! -f "$SRC_DIR/configure" ]]; then
     exit 1
 fi
 
-# -- verify x264 prefix --
-if [[ ! -f "$X264_PREFIX/include/x264.h" ]]; then
-    echo "[ERROR] x264 headers not found: $X264_PREFIX/include/x264.h"
-    echo "        Build x264 first:  bash ${{SCRIPT_DIR}}/build-x264.sh"
-    echo "        Or specify:        --x264-prefix /path/to/x264/install"
-    exit 1
+if [[ "$build_profile" == tools ]]; then
+    # -- verify x264 prefix --
+    if [[ ! -f "$X264_PREFIX/include/x264.h" ]]; then
+        echo "[ERROR] x264 headers not found: $X264_PREFIX/include/x264.h"
+        echo "        Build x264 first:  bash ${{SCRIPT_DIR}}/build-x264.sh"
+        echo "        Or specify:        --x264-prefix /path/to/x264/install"
+        exit 1
+    fi
+
+    echo "[INFO] x264 found  : $(ls $X264_PREFIX/bin/libx264-*.dll 2>/dev/null | head -1 || echo '(import lib only)')"
+
+    # -- verify x265 prefix --
+    if [[ ! -f "$X265_PREFIX/include/x265.h" ]]; then
+        echo "[ERROR] x265 headers not found: $X265_PREFIX/include/x265.h"
+        echo "        Build x265 first:  bash ${{SCRIPT_DIR}}/build-x265.sh"
+        echo "        Or specify:        --x265-prefix /path/to/x265/install"
+        exit 1
+    fi
+
+    echo "[INFO] x265 found  : $(ls $X265_PREFIX/bin/libx265*.dll 2>/dev/null | head -1 || echo '(import lib only)')"
+
+    # -- verify opus prefix --
+    if [[ ! -f "$OPUS_PREFIX/include/opus/opus.h" ]]; then
+        echo "[ERROR] opus headers not found: $OPUS_PREFIX/include/opus/opus.h"
+        echo "        Build opus first:  bash ${{SCRIPT_DIR}}/build-opus.sh"
+        echo "        Or specify:        --opus-prefix /path/to/opus/install"
+        exit 1
+    fi
+
+    echo "[INFO] opus found  : $(ls $OPUS_PREFIX/bin/libopus-*.dll 2>/dev/null | head -1 || echo '(import lib only)')"
+
+    # -- add x264, x265 and opus to pkg-config search path --
+    export PKG_CONFIG_PATH="${{X264_PREFIX}}/lib/pkgconfig:${{X265_PREFIX}}/lib/pkgconfig:${{OPUS_PREFIX}}/lib/pkgconfig:${{PKG_CONFIG_PATH}}"
 fi
-
-echo "[INFO] x264 found  : $(ls $X264_PREFIX/bin/libx264-*.dll 2>/dev/null | head -1 || echo '(import lib only)')"
-
-# -- verify x265 prefix --
-if [[ ! -f "$X265_PREFIX/include/x265.h" ]]; then
-    echo "[ERROR] x265 headers not found: $X265_PREFIX/include/x265.h"
-    echo "        Build x265 first:  bash ${{SCRIPT_DIR}}/build-x265.sh"
-    echo "        Or specify:        --x265-prefix /path/to/x265/install"
-    exit 1
-fi
-
-echo "[INFO] x265 found  : $(ls $X265_PREFIX/bin/libx265*.dll 2>/dev/null | head -1 || echo '(import lib only)')"
-
-# -- verify opus prefix --
-if [[ ! -f "$OPUS_PREFIX/include/opus/opus.h" ]]; then
-    echo "[ERROR] opus headers not found: $OPUS_PREFIX/include/opus/opus.h"
-    echo "        Build opus first:  bash ${{SCRIPT_DIR}}/build-opus.sh"
-    echo "        Or specify:        --opus-prefix /path/to/opus/install"
-    exit 1
-fi
-
-echo "[INFO] opus found  : $(ls $OPUS_PREFIX/bin/libopus-*.dll 2>/dev/null | head -1 || echo '(import lib only)')"
-
-# -- add x264, x265 and opus to pkg-config search path --
-export PKG_CONFIG_PATH="${{X264_PREFIX}}/lib/pkgconfig:${{X265_PREFIX}}/lib/pkgconfig:${{OPUS_PREFIX}}/lib/pkgconfig:${{PKG_CONFIG_PATH}}"
 
 # -- create and enter the out-of-tree build directory --
 mkdir -p "$BUILD_DIR"
@@ -692,6 +750,23 @@ srt_options=({srt_disabled})
 if [[ "$srt" == true ]]; then
     srt_options=({srt_enabled})
 fi
+
+case "$build_profile" in
+    tools) profile_options=(
+{tool_options}
+    ) ;;
+    sdk) profile_options=(
+{sdk_options}
+    ) ;;
+esac
+
+feature_options=()
+feature_required=()
+for feature in "${{features[@]}}"; do
+    case "$feature" in
+{feature_options}
+    esac
+done
 
 echo "[INFO] Running configure ..."
 {cmd_line}
@@ -710,8 +785,16 @@ fi
 if [[ "$srt" == true ]]; then
     required_components+=({profile.SRT_SYMBOL})
 fi
-for symbol in "${{required_components[@]}}"; do
-    if ! grep -Fxq "#define $symbol 1" config_components.h; then
+if [[ "$build_profile" == sdk ]]; then
+    for symbol in CONFIG_GPL CONFIG_VERSION3 CONFIG_NONFREE; do
+        if ! grep -Fxq "#define $symbol 0" config.h; then
+            echo "[ERROR] SDK profile must disable $symbol" >&2
+            exit 1
+        fi
+    done
+fi
+for symbol in "${{required_components[@]}}" "${{feature_required[@]}}"; do
+    if ! grep -Fxq "#define $symbol 1" config_components.h config.h; then
         echo "[ERROR] Missing required FFmpeg component: $symbol" >&2
         exit 1
     fi
@@ -724,10 +807,20 @@ make -j$(nproc)
 echo ""
 echo "[INFO] Installing ..."
 make install
+if [[ "$build_profile" == sdk ]]; then
+    # FFmpeg installs MSVC import libraries alongside the DLLs.
+    for library in "$PREFIX"/bin/*.lib; do
+        [[ -f "$library" ]] || continue
+        mv "$library" "$PREFIX/lib/"
+    done
+    mkdir -p "$PREFIX/share/licenses/ffmpeg"
+    cp "$SRC_DIR/COPYING.LGPLv2.1" "$PREFIX/share/licenses/ffmpeg/"
+fi
 
 # Stage third-party DLLs and their imports for a relocatable install.
 dav1d_prefix=$(pkg-config --variable=prefix dav1d)
-dll_dirs=("$dav1d_prefix/bin" "$X264_PREFIX/bin" "$X265_PREFIX/bin" "$OPUS_PREFIX/bin")
+xml_prefix=$(pkg-config --variable=prefix libxml-2.0)
+dll_dirs=("$dav1d_prefix/bin" "$xml_prefix/bin" "$X264_PREFIX/bin" "$X265_PREFIX/bin" "$OPUS_PREFIX/bin")
 if [[ "$srt" == true ]]; then
     srt_prefix=$(pkg-config --variable=prefix srt)
     dll_dirs+=("$srt_prefix/bin")
@@ -748,7 +841,7 @@ for ((index = 0; index < ${{#runtime[@]}}; index++)); do
             fi
         done
         case "$dll" in
-            libdav1d*.dll|libsrt*.dll)
+            libdav1d*.dll|libxml2*.dll|libsrt*.dll)
                 if [[ ! -f "$PREFIX/bin/$dll" ]]; then
                     echo "[ERROR] Missing runtime dependency $dll" >&2
                     exit 1
@@ -802,17 +895,32 @@ def main():
         help="include D3D12VA hardware decoders (disabled by default)",
     )
     parser.add_argument("--srt", action="store_true", help="include the SRT transport protocol")
+    parser.add_argument("--profile", choices=("tools", "sdk"), default="tools",
+                        help="select GPL command-line tools or the LGPL SDK")
+    for name in TOOL_FEATURES:
+        parser.add_argument(f"--{name}", action="store_const", const=name, dest="feature_" + name,
+                            help=f"enable {name} in the tools profile")
     _here = Path(__file__).resolve().parent
-    parser.add_argument(
-        "--build-dir", default=str(_here / "build-ffmpeg"),
-        help=r"build output directory (Windows path, default: <script dir>\build-ffmpeg)",
-    )
+    parser.add_argument("--build-dir", help="override the build directory for the selected profile")
+    parser.add_argument("--prefix", help="override the installation directory")
     parser.add_argument(
         "--src-dir", default=str(_here / "ffmpeg"),
         help=r"FFmpeg source directory (Windows path, default: <script dir>\ffmpeg)",
     )
     args = parser.parse_args()
+    features = tuple(name for name in TOOL_FEATURES if vars(args)["feature_" + name])
+    if args.profile == "sdk" and features:
+        parser.error("QSV, SVT-AV1 and Rubber Band require --profile tools")
+    if not args.build_dir:
+        args.build_dir = str(_here / ("build-ffmpeg-sdk" if args.profile == "sdk" else "build-ffmpeg"))
+    selected_args = build_configure_args(args.profile)
+    configure_args = selected_args + d3d12va_configure_args(args.d3d12va) + profile.srt_flags(args.srt)
+    for feature in features:
+        configure_args.extend(tool_feature_args(feature))
 
+    if args.list and args.profile == "sdk":
+        print("\n".join(configure_args))
+        return
     if args.list:
         print_component_summary()
         print("--- Video decoders ---")
@@ -843,12 +951,15 @@ def main():
         for x in VIDEO_FILTERS:    print(f"  {x}")
         print("--- Audio filters ---")
         for x in AUDIO_FILTERS:    print(f"  {x}")
+        if features:
+            print("--- Optional tool features ---")
+            for feature in features:
+                print(f"  {feature}: {' '.join(tool_feature_args(feature))}")
         return
 
     _here = Path(__file__).resolve().parent
     base_args = build_configure_args()
-    configure_args = base_args + d3d12va_configure_args(args.d3d12va) + profile.srt_flags(args.srt)
-    build_script = generate_msys2_script(base_args, args.d3d12va, args.srt)
+    build_script = generate_msys2_script(base_args, args.d3d12va, args.srt, args.profile, features)
 
     # Write the shell script next to build_slim.py
     script_path = _here / "build_ffmpeg.sh"
@@ -860,7 +971,10 @@ def main():
     cmd_path.write_bytes("\r\n".join(configure_args).encode("utf-8"))
     print(f"[OK] Configure args saved : {cmd_path}")
 
-    print_component_summary()
+    if args.profile == "tools":
+        print_component_summary()
+    else:
+        print("LGPL SDK profile selected")
 
     print("Generated configure command (first 20 lines):")
     print("-" * 60)
@@ -889,7 +1003,7 @@ def main():
         msys2_src_dir = _win_to_msys(args.src_dir)
         msys2_bld_dir = _win_to_msys(args.build_dir)
         # Leave prefix empty so the sh script defaults to ${BUILD_DIR}/install
-        msys2_prefix  = getattr(args, 'prefix', '')
+        msys2_prefix = _win_to_msys(args.prefix) if args.prefix else ''
 
         print(f"\n[INFO] MSYS2 path    : {msys2}")
         print(f"[INFO] Script        : {msys2_script}")

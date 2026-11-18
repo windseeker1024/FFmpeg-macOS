@@ -3,21 +3,33 @@ set -e
 
 d3d12va=false
 srt=false
+build_profile=tools
+features=()
 
 # -- locate script directory (follows symlinks) --
 SCRIPT_DIR=$(dirname "$(realpath "$0")")
 
 # -- default paths (relative to script directory) --
 SRC_DIR="${SCRIPT_DIR}/ffmpeg"
-BUILD_DIR="${SCRIPT_DIR}/build-ffmpeg"
+BUILD_DIR=""
 PREFIX=""   # set after BUILD_DIR is finalised (see below)
 X264_PREFIX="${SCRIPT_DIR}/build-x264/install"  # default: sibling build-x264/install
 X265_PREFIX="${SCRIPT_DIR}/build-x265/install"  # default: sibling build-x265/install
 OPUS_PREFIX="${SCRIPT_DIR}/build-opus/install"  # default: sibling build-opus/install
 
 # -- parse command-line arguments --
+
 while [[ $# -gt 0 ]]; do
     case "$1" in
+        --profile)
+            build_profile="$2"; shift 2 ;;
+        --qsv)
+            features+=("qsv"); shift ;;
+        --svt-av1)
+            features+=("svt-av1"); shift ;;
+        --rubberband)
+            features+=("rubberband"); shift ;;
+
         --src-dir)
             SRC_DIR="$2"; shift 2 ;;
         --build-dir)
@@ -35,23 +47,42 @@ while [[ $# -gt 0 ]]; do
         --srt)
             srt=true; shift ;;
         -h|--help)
-            echo "Usage: $0 [--src-dir DIR] [--build-dir DIR] [--prefix DIR] [--x264-prefix DIR] [--x265-prefix DIR] [--opus-prefix DIR] [--d3d12va] [--srt]"
+            echo "Usage: $0 [--src-dir DIR] [--build-dir DIR] [--prefix DIR] [--x264-prefix DIR] [--x265-prefix DIR] [--opus-prefix DIR] [--d3d12va] [--srt] [--profile tools|sdk]"
             echo "  --src-dir      FFmpeg source directory  (default: \${SCRIPT_DIR}/ffmpeg)"
-            echo "  --build-dir    Build output directory   (default: \${SCRIPT_DIR}/build-ffmpeg)"
+            echo "  --build-dir    Build output directory   (default depends on the profile)"
             echo "  --prefix       Install prefix           (default: \${BUILD_DIR}/install)"
             echo "  --x264-prefix  x264 install prefix      (default: \${SCRIPT_DIR}/build-x264/install)"
             echo "  --x265-prefix  x265 install prefix      (default: \${SCRIPT_DIR}/build-x265/install)"
             echo "  --opus-prefix  opus install prefix      (default: \${SCRIPT_DIR}/build-opus/install)"
             echo "  --d3d12va      Include D3D12VA hardware decoders"
             echo "  --srt          Include SRT (requires mingw-w64-x86_64-srt)"
+            echo "  --profile      tools (GPL) or sdk (LGPL and libraries only)"
+            echo "  --qsv          Enable Intel oneVPL encoders (tools profile)"
+            echo "  --svt-av1      Enable the SVT-AV1 encoder (tools profile)"
+            echo "  --rubberband   Enable the Rubber Band filter (tools profile)"
             exit 0 ;;
         *)
             echo "[WARN] Unknown argument: $1"; shift ;;
     esac
 done
 
-# -- resolve PREFIX default after BUILD_DIR is known --
-[[ -z "$PREFIX" ]] && PREFIX="${BUILD_DIR}/install"
+case "$build_profile" in
+    tools) BUILD_DIR="${BUILD_DIR:-${SCRIPT_DIR}/build-ffmpeg}" ;;
+    sdk)
+        BUILD_DIR="${BUILD_DIR:-${SCRIPT_DIR}/build-ffmpeg-sdk}"
+        if (( ${#features[@]} )); then
+            echo "[ERROR] QSV, SVT-AV1 and Rubber Band require the tools profile" >&2
+            exit 1
+        fi ;;
+    *)
+        echo "[ERROR] Unknown build profile: $build_profile" >&2
+        exit 1 ;;
+esac
+PREFIX="${PREFIX:-${BUILD_DIR}/install}"
+if [[ "$build_profile" == sdk && -f "$PREFIX/bin/ffmpeg.exe" ]]; then
+    echo "[ERROR] Choose an SDK prefix without a prior tools install" >&2
+    exit 1
+fi
 
 # -- use MinGW-w64 toolchain (not Cygwin GCC) --
 # Required packages (install once inside any MSYS2 shell):
@@ -73,6 +104,7 @@ export PATH="/mingw64/bin:$PATH"
 
 
 echo "===== FFmpeg slim build (MSYS2/MinGW-w64) ====="
+echo "[INFO] Profile     : $build_profile"
 echo "[INFO] Source dir  : $SRC_DIR"
 echo "[INFO] Build dir   : $BUILD_DIR"
 echo "[INFO] Install dir : $PREFIX"
@@ -95,38 +127,40 @@ if [[ ! -f "$SRC_DIR/configure" ]]; then
     exit 1
 fi
 
-# -- verify x264 prefix --
-if [[ ! -f "$X264_PREFIX/include/x264.h" ]]; then
-    echo "[ERROR] x264 headers not found: $X264_PREFIX/include/x264.h"
-    echo "        Build x264 first:  bash ${SCRIPT_DIR}/build-x264.sh"
-    echo "        Or specify:        --x264-prefix /path/to/x264/install"
-    exit 1
+if [[ "$build_profile" == tools ]]; then
+    # -- verify x264 prefix --
+    if [[ ! -f "$X264_PREFIX/include/x264.h" ]]; then
+        echo "[ERROR] x264 headers not found: $X264_PREFIX/include/x264.h"
+        echo "        Build x264 first:  bash ${SCRIPT_DIR}/build-x264.sh"
+        echo "        Or specify:        --x264-prefix /path/to/x264/install"
+        exit 1
+    fi
+
+    echo "[INFO] x264 found  : $(ls $X264_PREFIX/bin/libx264-*.dll 2>/dev/null | head -1 || echo '(import lib only)')"
+
+    # -- verify x265 prefix --
+    if [[ ! -f "$X265_PREFIX/include/x265.h" ]]; then
+        echo "[ERROR] x265 headers not found: $X265_PREFIX/include/x265.h"
+        echo "        Build x265 first:  bash ${SCRIPT_DIR}/build-x265.sh"
+        echo "        Or specify:        --x265-prefix /path/to/x265/install"
+        exit 1
+    fi
+
+    echo "[INFO] x265 found  : $(ls $X265_PREFIX/bin/libx265*.dll 2>/dev/null | head -1 || echo '(import lib only)')"
+
+    # -- verify opus prefix --
+    if [[ ! -f "$OPUS_PREFIX/include/opus/opus.h" ]]; then
+        echo "[ERROR] opus headers not found: $OPUS_PREFIX/include/opus/opus.h"
+        echo "        Build opus first:  bash ${SCRIPT_DIR}/build-opus.sh"
+        echo "        Or specify:        --opus-prefix /path/to/opus/install"
+        exit 1
+    fi
+
+    echo "[INFO] opus found  : $(ls $OPUS_PREFIX/bin/libopus-*.dll 2>/dev/null | head -1 || echo '(import lib only)')"
+
+    # -- add x264, x265 and opus to pkg-config search path --
+    export PKG_CONFIG_PATH="${X264_PREFIX}/lib/pkgconfig:${X265_PREFIX}/lib/pkgconfig:${OPUS_PREFIX}/lib/pkgconfig:${PKG_CONFIG_PATH}"
 fi
-
-echo "[INFO] x264 found  : $(ls $X264_PREFIX/bin/libx264-*.dll 2>/dev/null | head -1 || echo '(import lib only)')"
-
-# -- verify x265 prefix --
-if [[ ! -f "$X265_PREFIX/include/x265.h" ]]; then
-    echo "[ERROR] x265 headers not found: $X265_PREFIX/include/x265.h"
-    echo "        Build x265 first:  bash ${SCRIPT_DIR}/build-x265.sh"
-    echo "        Or specify:        --x265-prefix /path/to/x265/install"
-    exit 1
-fi
-
-echo "[INFO] x265 found  : $(ls $X265_PREFIX/bin/libx265*.dll 2>/dev/null | head -1 || echo '(import lib only)')"
-
-# -- verify opus prefix --
-if [[ ! -f "$OPUS_PREFIX/include/opus/opus.h" ]]; then
-    echo "[ERROR] opus headers not found: $OPUS_PREFIX/include/opus/opus.h"
-    echo "        Build opus first:  bash ${SCRIPT_DIR}/build-opus.sh"
-    echo "        Or specify:        --opus-prefix /path/to/opus/install"
-    exit 1
-fi
-
-echo "[INFO] opus found  : $(ls $OPUS_PREFIX/bin/libopus-*.dll 2>/dev/null | head -1 || echo '(import lib only)')"
-
-# -- add x264, x265 and opus to pkg-config search path --
-export PKG_CONFIG_PATH="${X264_PREFIX}/lib/pkgconfig:${X265_PREFIX}/lib/pkgconfig:${OPUS_PREFIX}/lib/pkgconfig:${PKG_CONFIG_PATH}"
 
 # -- create and enter the out-of-tree build directory --
 mkdir -p "$BUILD_DIR"
@@ -141,13 +175,176 @@ if [[ "$srt" == true ]]; then
     srt_options=(--enable-libsrt --enable-protocol=libsrt)
 fi
 
+case "$build_profile" in
+    tools) profile_options=(
+        --enable-gpl
+        --enable-version3
+        --disable-ffplay
+        "--extra-cflags=-O2 -I${X264_PREFIX}/include -I${X265_PREFIX}/include -I${OPUS_PREFIX}/include"
+        "--extra-ldflags=-L${X264_PREFIX}/lib -L${X265_PREFIX}/lib -L${OPUS_PREFIX}/lib"
+        --enable-libx264
+        --enable-libx265
+        --enable-libvpx
+        --enable-libopus
+        --enable-libmp3lame
+        --enable-libvorbis
+        --enable-nvenc
+        --enable-amf
+        --enable-mediafoundation
+        --enable-encoder=libx264
+        --enable-encoder=libx265
+        --enable-encoder=libvpx_vp8
+        --enable-encoder=libvpx_vp9
+        --enable-encoder=mpeg4
+        --enable-encoder=mpeg2video
+        --enable-encoder=mjpeg
+        --enable-encoder=png
+        --enable-encoder=gif
+        --enable-encoder=bmp
+        --enable-encoder=tiff
+        --enable-encoder=rawvideo
+        --enable-encoder=h264_amf
+        --enable-encoder=hevc_amf
+        --enable-encoder=h264_nvenc
+        --enable-encoder=hevc_nvenc
+        --enable-encoder=av1_nvenc
+        --enable-encoder=libmp3lame
+        --enable-encoder=libopus
+        --enable-encoder=libvorbis
+        --enable-encoder=flac
+        --enable-encoder=alac
+        --enable-encoder=ac3
+        --enable-encoder=eac3
+        --enable-encoder=pcm_s16le
+        --enable-encoder=pcm_s24le
+        --enable-encoder=pcm_s32le
+        --enable-encoder=pcm_f32le
+        --enable-encoder=mp2
+        --enable-encoder=wmav2
+        --enable-filter=scale
+        --enable-filter=crop
+        --enable-filter=pad
+        --enable-filter=trim
+        --enable-filter=overlay
+        --enable-filter=concat
+        --enable-filter=fps
+        --enable-filter=setpts
+        --enable-filter=eq
+        --enable-filter=hflip
+        --enable-filter=vflip
+        --enable-filter=rotate
+        --enable-filter=transpose
+        --enable-filter=hue
+        --enable-filter=colorchannelmixer
+        --enable-filter=curves
+        --enable-filter=unsharp
+        --enable-filter=boxblur
+        --enable-filter=noise
+        --enable-filter=yadif
+        --enable-filter=bwdif
+        --enable-filter=thumbnail
+        --enable-filter=select
+        --enable-filter=drawtext
+        --enable-filter=drawbox
+        --enable-filter=subtitles
+        --enable-filter=format
+        --enable-filter=colorspace
+        --enable-filter=split
+        --enable-filter=null
+        --enable-filter=copy
+        --enable-filter=setsar
+        --enable-filter=setdar
+        --enable-filter=setfield
+        --enable-filter=negate
+        --enable-filter=waveform
+        --enable-filter=histogram
+        --enable-filter=vectorscope
+        --enable-filter=showinfo
+        --enable-filter=signalstats
+        --enable-filter=idet
+        --enable-filter=blackdetect
+        --enable-filter=scdet
+        --enable-filter=fade
+        --enable-filter=zoompan
+        --enable-filter=hstack
+        --enable-filter=vstack
+        --enable-filter=blend
+        --enable-filter=alphaextract
+        --enable-filter=alphamerge
+        --enable-filter=premultiply
+        --enable-filter=colorkey
+        --enable-filter=chromakey
+        --enable-filter=lut
+        --enable-filter=lut3d
+        --enable-filter=hwdownload
+        --enable-filter=hwupload
+        --enable-filter=hwupload_cuda
+        --enable-filter=scale_cuda
+        --enable-filter=scale_qsv
+        --enable-filter=atrim
+        --enable-filter=volume
+        --enable-filter=loudnorm
+        --enable-filter=dynaudnorm
+        --enable-filter=aecho
+        --enable-filter=afade
+        --enable-filter=amix
+        --enable-filter=amerge
+        --enable-filter=pan
+        --enable-filter=channelmap
+        --enable-filter=channelsplit
+        --enable-filter=aformat
+        --enable-filter=asplit
+        --enable-filter=anull
+        --enable-filter=asetpts
+        --enable-filter=adelay
+        --enable-filter=agate
+        --enable-filter=compand
+        --enable-filter=highpass
+        --enable-filter=lowpass
+        --enable-filter=equalizer
+        --enable-filter=treble
+        --enable-filter=bass
+        --enable-filter=flanger
+        --enable-filter=chorus
+        --enable-filter=silencedetect
+        --enable-filter=silenceremove
+        --enable-filter=apad
+        --enable-filter=concat
+        --enable-filter=acopy
+        --enable-filter=areverse
+        --enable-filter=asetrate
+    ) ;;
+    sdk) profile_options=(
+        --disable-gpl
+        --disable-version3
+        --disable-autodetect
+        --disable-programs
+        --disable-avdevice
+    ) ;;
+esac
+
+feature_options=()
+feature_required=()
+for feature in "${features[@]}"; do
+    case "$feature" in
+        qsv)
+            feature_options+=(--enable-libvpl --enable-encoder=h264_qsv --enable-encoder=hevc_qsv)
+            feature_required+=(CONFIG_LIBVPL CONFIG_H264_QSV_ENCODER CONFIG_HEVC_QSV_ENCODER) ;;
+        svt-av1)
+            feature_options+=(--enable-libsvtav1 --enable-encoder=libsvtav1)
+            feature_required+=(CONFIG_LIBSVTAV1 CONFIG_LIBSVTAV1_ENCODER) ;;
+        rubberband)
+            feature_options+=(--enable-librubberband --enable-filter=rubberband)
+            feature_required+=(CONFIG_LIBRUBBERBAND CONFIG_RUBBERBAND_FILTER) ;;
+    esac
+done
+
 echo "[INFO] Running configure ..."
 "$SRC_DIR/configure" \
-  --prefix=$PREFIX \
+  "--prefix=$PREFIX" \
   --arch=x86_64 \
   --target-os=mingw32 \
-  --enable-gpl \
-  --enable-version3 \
+  --disable-nonfree \
   --enable-shared \
   --disable-static \
   --disable-everything \
@@ -162,20 +359,9 @@ echo "[INFO] Running configure ..."
   --disable-outdevs \
   --enable-optimizations \
   --enable-runtime-cpudetect \
-  "--extra-cflags=-O2 -I${X264_PREFIX}/include -I${X265_PREFIX}/include -I${OPUS_PREFIX}/include" \
-  "--extra-ldflags=-L${X264_PREFIX}/lib -L${X265_PREFIX}/lib -L${OPUS_PREFIX}/lib" \
-  --enable-libx264 \
-  --enable-libx265 \
-  --enable-libvpx \
-  --enable-libopus \
-  --enable-libmp3lame \
-  --enable-libvorbis \
   --enable-libdav1d \
   --enable-libxml2 \
   --enable-schannel \
-  --enable-nvenc \
-  --enable-amf \
-  --enable-mediafoundation \
   --enable-d3d11va \
   --enable-dxva2 \
   --enable-decoder=h264 \
@@ -215,26 +401,6 @@ echo "[INFO] Running configure ..."
   --enable-hwaccel=vc1_d3d11va2 \
   --enable-hwaccel=wmv3_d3d11va \
   --enable-hwaccel=wmv3_d3d11va2 \
-  --enable-encoder=libx264 \
-  --enable-encoder=libx265 \
-  --enable-encoder=libvpx_vp8 \
-  --enable-encoder=libvpx_vp9 \
-  --enable-encoder=libsvtav1 \
-  --enable-encoder=mpeg4 \
-  --enable-encoder=mpeg2video \
-  --enable-encoder=mjpeg \
-  --enable-encoder=png \
-  --enable-encoder=gif \
-  --enable-encoder=bmp \
-  --enable-encoder=tiff \
-  --enable-encoder=rawvideo \
-  --enable-encoder=h264_amf \
-  --enable-encoder=hevc_amf \
-  --enable-encoder=h264_nvenc \
-  --enable-encoder=hevc_nvenc \
-  --enable-encoder=av1_nvenc \
-  --enable-encoder=h264_qsv \
-  --enable-encoder=hevc_qsv \
   --enable-decoder=aac \
   --enable-decoder=aac_latm \
   --enable-decoder=mp3 \
@@ -275,19 +441,6 @@ echo "[INFO] Running configure ..."
   --enable-decoder=webvtt \
   --enable-decoder=movtext \
   --enable-encoder=aac \
-  --enable-encoder=libmp3lame \
-  --enable-encoder=libopus \
-  --enable-encoder=libvorbis \
-  --enable-encoder=flac \
-  --enable-encoder=alac \
-  --enable-encoder=ac3 \
-  --enable-encoder=eac3 \
-  --enable-encoder=pcm_s16le \
-  --enable-encoder=pcm_s24le \
-  --enable-encoder=pcm_s32le \
-  --enable-encoder=pcm_f32le \
-  --enable-encoder=mp2 \
-  --enable-encoder=wmav2 \
   --enable-muxer=mp4 \
   --enable-muxer=matroska \
   --enable-muxer=webm \
@@ -417,103 +570,12 @@ echo "[INFO] Running configure ..."
   --enable-bsf=h264_metadata \
   --enable-bsf=hevc_metadata \
   --enable-bsf=opus_metadata \
-  --enable-filter=scale \
-  --enable-filter=crop \
-  --enable-filter=pad \
-  --enable-filter=trim \
-  --enable-filter=overlay \
-  --enable-filter=concat \
-  --enable-filter=fps \
-  --enable-filter=setpts \
-  --enable-filter=eq \
-  --enable-filter=hflip \
-  --enable-filter=vflip \
-  --enable-filter=rotate \
-  --enable-filter=transpose \
-  --enable-filter=hue \
-  --enable-filter=colorchannelmixer \
-  --enable-filter=curves \
-  --enable-filter=unsharp \
-  --enable-filter=boxblur \
-  --enable-filter=noise \
-  --enable-filter=yadif \
-  --enable-filter=bwdif \
-  --enable-filter=thumbnail \
-  --enable-filter=select \
-  --enable-filter=drawtext \
-  --enable-filter=drawbox \
-  --enable-filter=subtitles \
-  --enable-filter=format \
-  --enable-filter=colorspace \
-  --enable-filter=split \
-  --enable-filter=null \
-  --enable-filter=copy \
-  --enable-filter=setsar \
-  --enable-filter=setdar \
-  --enable-filter=setfield \
-  --enable-filter=negate \
-  --enable-filter=waveform \
-  --enable-filter=histogram \
-  --enable-filter=vectorscope \
-  --enable-filter=showinfo \
-  --enable-filter=signalstats \
-  --enable-filter=idet \
-  --enable-filter=blackdetect \
-  --enable-filter=scdet \
-  --enable-filter=fade \
-  --enable-filter=zoompan \
-  --enable-filter=hstack \
-  --enable-filter=vstack \
-  --enable-filter=blend \
-  --enable-filter=alphaextract \
-  --enable-filter=alphamerge \
-  --enable-filter=premultiply \
-  --enable-filter=colorkey \
-  --enable-filter=chromakey \
-  --enable-filter=lut \
-  --enable-filter=lut3d \
-  --enable-filter=hwdownload \
-  --enable-filter=hwupload \
-  --enable-filter=hwupload_cuda \
-  --enable-filter=scale_cuda \
-  --enable-filter=scale_qsv \
   --enable-filter=aresample \
-  --enable-filter=atrim \
-  --enable-filter=volume \
-  --enable-filter=loudnorm \
-  --enable-filter=dynaudnorm \
-  --enable-filter=aecho \
-  --enable-filter=afade \
-  --enable-filter=amix \
-  --enable-filter=amerge \
-  --enable-filter=pan \
-  --enable-filter=channelmap \
-  --enable-filter=channelsplit \
-  --enable-filter=aformat \
-  --enable-filter=asplit \
-  --enable-filter=anull \
-  --enable-filter=asetpts \
-  --enable-filter=adelay \
-  --enable-filter=agate \
-  --enable-filter=compand \
-  --enable-filter=highpass \
-  --enable-filter=lowpass \
-  --enable-filter=equalizer \
-  --enable-filter=treble \
-  --enable-filter=bass \
-  --enable-filter=flanger \
-  --enable-filter=chorus \
-  --enable-filter=silencedetect \
-  --enable-filter=silenceremove \
-  --enable-filter=apad \
-  --enable-filter=concat \
-  --enable-filter=acopy \
-  --enable-filter=areverse \
   --enable-filter=atempo \
-  --enable-filter=asetrate \
-  --enable-filter=rubberband \
+  "${profile_options[@]}" \
   "${d3d12va_options[@]}" \
-  "${srt_options[@]}"
+  "${srt_options[@]}" \
+  "${feature_options[@]}"
 
 # Configure can silently drop requested components if a dependency is absent.
 required_components=(
@@ -552,8 +614,16 @@ fi
 if [[ "$srt" == true ]]; then
     required_components+=(CONFIG_LIBSRT_PROTOCOL)
 fi
-for symbol in "${required_components[@]}"; do
-    if ! grep -Fxq "#define $symbol 1" config_components.h; then
+if [[ "$build_profile" == sdk ]]; then
+    for symbol in CONFIG_GPL CONFIG_VERSION3 CONFIG_NONFREE; do
+        if ! grep -Fxq "#define $symbol 0" config.h; then
+            echo "[ERROR] SDK profile must disable $symbol" >&2
+            exit 1
+        fi
+    done
+fi
+for symbol in "${required_components[@]}" "${feature_required[@]}"; do
+    if ! grep -Fxq "#define $symbol 1" config_components.h config.h; then
         echo "[ERROR] Missing required FFmpeg component: $symbol" >&2
         exit 1
     fi
@@ -566,10 +636,20 @@ make -j$(nproc)
 echo ""
 echo "[INFO] Installing ..."
 make install
+if [[ "$build_profile" == sdk ]]; then
+    # FFmpeg installs MSVC import libraries alongside the DLLs.
+    for library in "$PREFIX"/bin/*.lib; do
+        [[ -f "$library" ]] || continue
+        mv "$library" "$PREFIX/lib/"
+    done
+    mkdir -p "$PREFIX/share/licenses/ffmpeg"
+    cp "$SRC_DIR/COPYING.LGPLv2.1" "$PREFIX/share/licenses/ffmpeg/"
+fi
 
 # Stage third-party DLLs and their imports for a relocatable install.
 dav1d_prefix=$(pkg-config --variable=prefix dav1d)
-dll_dirs=("$dav1d_prefix/bin" "$X264_PREFIX/bin" "$X265_PREFIX/bin" "$OPUS_PREFIX/bin")
+xml_prefix=$(pkg-config --variable=prefix libxml-2.0)
+dll_dirs=("$dav1d_prefix/bin" "$xml_prefix/bin" "$X264_PREFIX/bin" "$X265_PREFIX/bin" "$OPUS_PREFIX/bin")
 if [[ "$srt" == true ]]; then
     srt_prefix=$(pkg-config --variable=prefix srt)
     dll_dirs+=("$srt_prefix/bin")
@@ -590,7 +670,7 @@ for ((index = 0; index < ${#runtime[@]}; index++)); do
             fi
         done
         case "$dll" in
-            libdav1d*.dll|libsrt*.dll)
+            libdav1d*.dll|libxml2*.dll|libsrt*.dll)
                 if [[ ! -f "$PREFIX/bin/$dll" ]]; then
                     echo "[ERROR] Missing runtime dependency $dll" >&2
                     exit 1

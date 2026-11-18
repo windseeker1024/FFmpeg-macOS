@@ -1,9 +1,11 @@
 ./configure
---prefix=$PREFIX
+"--prefix=$PREFIX"
 --arch=x86_64
 --target-os=mingw32
+--disable-nonfree
 --enable-gpl
 --enable-version3
+--disable-ffplay
 --enable-shared
 --disable-static
 --disable-everything
@@ -75,7 +77,6 @@
 --enable-encoder=libx265
 --enable-encoder=libvpx_vp8
 --enable-encoder=libvpx_vp9
---enable-encoder=libsvtav1
 --enable-encoder=mpeg4
 --enable-encoder=mpeg2video
 --enable-encoder=mjpeg
@@ -89,8 +90,6 @@
 --enable-encoder=h264_nvenc
 --enable-encoder=hevc_nvenc
 --enable-encoder=av1_nvenc
---enable-encoder=h264_qsv
---enable-encoder=hevc_qsv
 --enable-decoder=aac
 --enable-decoder=aac_latm
 --enable-decoder=mp3
@@ -367,6 +366,5 @@
 --enable-filter=areverse
 --enable-filter=atempo
 --enable-filter=asetrate
---enable-filter=rubberband
 --disable-d3d12va
 --disable-libsrt
