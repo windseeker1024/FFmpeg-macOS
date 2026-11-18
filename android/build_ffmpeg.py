@@ -95,7 +95,7 @@ def fetch(work: Path) -> Path:
 
 
 def build_one(abi: str, work: Path, install_root: Path, ndk: Path,
-              source: Path) -> Path:
+              source: Path, transports: tuple[str, ...]) -> Path:
     arch = {"arm64-v8a": "aarch64", "x86_64": "x86_64"}[abi]
     bin_dir = toolchain_bin(ndk)
     cc = bin_dir / f"{arch}-linux-android{ANDROID_API}-clang"
@@ -131,13 +131,13 @@ def build_one(abi: str, work: Path, install_root: Path, ndk: Path,
         "--disable-debug",
         "--enable-version3", "--enable-mbedtls", "--pkg-config=pkg-config", "--pkg-config-flags=--static",
         f"--extra-cflags=-I{deps}/include", f"--extra-ldflags=-L{deps}/lib",
-        *profile.configure_flags(),
+        *profile.configure_flags(), *profile.optional_transport_flags(transports),
     ]
     if arch == "x86_64" and not shutil.which("nasm"):
         configure.append("--disable-x86asm")
     subprocess.run(configure, cwd=build_dir, env=profile.pkg_config_env(deps / "lib/pkgconfig"),
                    check=True)
-    profile.verify(build_dir)
+    profile.verify(build_dir, transports=transports)
     run(["make", f"-j{jobs}"], cwd=build_dir)
     run(["make", "install"], cwd=build_dir)
     libraries = sorted(p.name for p in (prefix / "lib").glob("*.so"))
@@ -156,8 +156,10 @@ def main() -> int:
     sub.add_parser("fetch")
     build = sub.add_parser("build")
     build.add_argument("--abi", required=True, choices=ABIS)
-    sub.add_parser("build-all")
+    build_all = sub.add_parser("build-all")
 
+    profile.add_transport_options(build)
+    profile.add_transport_options(build_all)
     args = parser.parse_args()
     ndk = find_ndk()
     print(f"NDK: {ndk}")
@@ -165,11 +167,12 @@ def main() -> int:
         fetch(args.work)
         return 0
     source = fetch(args.work.resolve())
+    transports = profile.selected_transports(args)
     if args.command == "build":
-        build_one(args.abi, args.work.resolve(), args.install_root.resolve(), ndk, source)
+        build_one(args.abi, args.work.resolve(), args.install_root.resolve(), ndk, source, transports)
         return 0
     for abi in ABIS:
-        build_one(abi, args.work.resolve(), args.install_root.resolve(), ndk, source)
+        build_one(abi, args.work.resolve(), args.install_root.resolve(), ndk, source, transports)
     print(f"All Android FFmpeg ABIs installed under {args.install_root}")
     return 0
 

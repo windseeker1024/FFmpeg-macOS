@@ -19,13 +19,14 @@ VAAPI_SYMBOLS = (
 )
 
 
-def build(source: Path, build_dir: Path, prefix: Path, jobs: int, vaapi: bool, srt: bool) -> None:
+def build(source: Path, build_dir: Path, prefix: Path, jobs: int, vaapi: bool, srt: bool, transports: tuple[str, ...]) -> None:
     build_dir.mkdir(parents=True, exist_ok=True)
     configure = [
         str(source / "configure"), f"--prefix={prefix}",
         "--enable-shared", "--disable-static", "--disable-autodetect",
         "--disable-doc", "--disable-debug", "--disable-ffplay", "--disable-avdevice",
         "--enable-openssl", *profile.configure_flags(), *profile.srt_flags(srt),
+        *profile.optional_transport_flags(transports),
     ]
     if vaapi:
         configure.extend(("--enable-vaapi", "--enable-libdrm", "--enable-hwaccel=" + ",".join(VAAPI_HWACCELS)))
@@ -36,7 +37,7 @@ def build(source: Path, build_dir: Path, prefix: Path, jobs: int, vaapi: bool, s
     required = list(VAAPI_SYMBOLS if vaapi else ())
     disabled = list(() if vaapi else VAAPI_SYMBOLS)
     (required if srt else disabled).append(profile.SRT_SYMBOL)
-    profile.verify(build_dir, required=required, disabled=disabled)
+    profile.verify(build_dir, required=required, disabled=disabled, transports=transports)
     subprocess.run(["make", f"-j{jobs}"], cwd=build_dir, check=True)
     subprocess.run(["make", "install"], cwd=build_dir, check=True)
 
@@ -53,6 +54,7 @@ def main() -> None:
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="parallel make jobs")
     parser.add_argument("--vaapi", action="store_true", help="enable VA-API decode and DRM PRIME frame export")
     parser.add_argument("--srt", action="store_true", help="enable the SRT transport protocol")
+    profile.add_transport_options(parser)
     args = parser.parse_args()
 
     if sys.platform != "linux":
@@ -62,13 +64,16 @@ def main() -> None:
     source = args.source.expanduser().resolve()
     if not (source / "configure").is_file():
         parser.error(f"no FFmpeg configure script in {source}")
+    transports = profile.selected_transports(args)
     mode = "vaapi" if args.vaapi else "software"
     if args.srt:
         mode += "-srt"
+    for transport in transports:
+        mode += f"-{transport}"
     build_dir = (args.build_dir or source.parent / "build-linux" / mode).expanduser().resolve()
     if build_dir == source:
         parser.error("--build-dir must differ from the FFmpeg source directory")
-    build(source, build_dir, args.prefix.expanduser().resolve(), args.jobs, args.vaapi, args.srt)
+    build(source, build_dir, args.prefix.expanduser().resolve(), args.jobs, args.vaapi, args.srt, transports)
 
 
 if __name__ == "__main__":

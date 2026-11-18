@@ -5,6 +5,7 @@ d3d12va=false
 srt=false
 build_profile=tools
 features=()
+transport_srtp=0
 
 # -- locate script directory (follows symlinks) --
 SCRIPT_DIR=$(dirname "$(realpath "$0")")
@@ -29,6 +30,7 @@ while [[ $# -gt 0 ]]; do
             features+=("svt-av1"); shift ;;
         --rubberband)
             features+=("rubberband"); shift ;;
+        --srtp) transport_srtp=1; shift ;;
 
         --src-dir)
             SRC_DIR="$2"; shift 2 ;;
@@ -60,6 +62,9 @@ while [[ $# -gt 0 ]]; do
             echo "  --qsv          Enable Intel oneVPL encoders (tools profile)"
             echo "  --svt-av1      Enable the SVT-AV1 encoder (tools profile)"
             echo "  --rubberband   Enable the Rubber Band filter (tools profile)"
+
+            echo "  --srtp  Enable the direct SRTP protocol"
+
             exit 0 ;;
         *)
             echo "[WARN] Unknown argument: $1"; shift ;;
@@ -339,6 +344,17 @@ for feature in "${features[@]}"; do
     esac
 done
 
+transport_options=()
+transport_required=()
+transport_disabled=()
+if [[ $transport_srtp == 1 ]]; then
+    transport_options+=(--enable-protocol=srtp)
+    transport_required+=(CONFIG_SRTP_PROTOCOL)
+else
+    transport_options+=(--disable-protocol=srtp)
+    transport_disabled+=(CONFIG_SRTP_PROTOCOL)
+fi
+
 echo "[INFO] Running configure ..."
 "$SRC_DIR/configure" \
   "--prefix=$PREFIX" \
@@ -596,7 +612,8 @@ echo "[INFO] Running configure ..."
   "${profile_options[@]}" \
   "${d3d12va_options[@]}" \
   "${srt_options[@]}" \
-  "${feature_options[@]}"
+  "${feature_options[@]}" \
+  "${transport_options[@]}"
 
 # Configure can silently drop requested components if a dependency is absent.
 required_components=(
@@ -649,7 +666,7 @@ if [[ "$build_profile" == sdk ]]; then
         fi
     done
 fi
-for symbol in "${required_components[@]}" "${feature_required[@]}"; do
+for symbol in "${required_components[@]}" "${feature_required[@]}" "${transport_required[@]}"; do
     if ! grep -Fxq "#define $symbol 1" config_components.h config.h; then
         echo "[ERROR] Missing required FFmpeg component: $symbol" >&2
         exit 1
@@ -657,6 +674,12 @@ for symbol in "${required_components[@]}" "${feature_required[@]}"; do
 done
 
 echo ""
+for symbol in "${transport_disabled[@]}"; do
+    if ! grep -Fxq "#define $symbol 0" config_components.h; then
+        echo "[ERROR] Unexpected FFmpeg component: $symbol" >&2
+        exit 1
+    fi
+done
 echo "[INFO] configure done. Building ..."
 make -j$(nproc)
 

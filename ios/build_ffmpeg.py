@@ -98,7 +98,7 @@ def fetch(work: Path) -> Path:
 
 
 def build_one(destination: str, work: Path, install_root: Path,
-              source: Path | None) -> Path:
+              source: Path | None, transports: tuple[str, ...]) -> Path:
     sdk, arch, min_flag = DESTINATIONS[destination]
     device = sdk == "iphoneos"
     if source is None:
@@ -136,7 +136,7 @@ def build_one(destination: str, work: Path, install_root: Path,
         "--enable-static", "--disable-shared", "--enable-pic",
         "--disable-audiotoolbox",
         "--enable-securetransport", "--pkg-config=pkg-config", "--pkg-config-flags=--static",
-        *profile.configure_flags(),
+        *profile.configure_flags(), *profile.optional_transport_flags(transports),
         "--disable-coreimage", "--disable-opencl", "--disable-metal",
     ]
 
@@ -149,7 +149,7 @@ def build_one(destination: str, work: Path, install_root: Path,
     subprocess.run(configure, cwd=build_dir, env=profile.apple_sdk_env(sdk_path, build_dir.resolve(), prefix.resolve() / "lib/pkgconfig"),
                    check=True)
     hardware = ("CONFIG_VIDEOTOOLBOX", *(f"CONFIG_{name.upper()}_HWACCEL" for name in VIDEOTOOLBOX_HWACCELS))
-    profile.verify(build_dir, **({"required": hardware} if device else {"disabled": hardware}))
+    profile.verify(build_dir, transports=transports, **({"required": hardware} if device else {"disabled": hardware}))
     jobs = os.cpu_count() or 4
     run(["make", f"-j{jobs}"], cwd=build_dir)
     run(["make", "install"], cwd=build_dir)
@@ -174,8 +174,10 @@ def main() -> int:
                        choices=sorted(DESTINATIONS))
     build.add_argument("--source", type=Path,
                        help="existing FFmpeg source tree (skips fetch)")
-    sub.add_parser("build-all", help="build iphoneos + simulator arm64")
+    build_all = sub.add_parser("build-all", help="build iphoneos + simulator arm64")
 
+    profile.add_transport_options(build)
+    profile.add_transport_options(build_all)
     args = parser.parse_args()
     if shutil.which("xcodebuild") is None:
         fail("Xcode command line tools are required (xcodebuild)")
@@ -183,12 +185,13 @@ def main() -> int:
     if args.command == "fetch":
         fetch(args.work)
         return 0
+    transports = profile.selected_transports(args)
     if args.command == "build":
-        build_one(args.destination, args.work.resolve(), args.install_root.resolve(), args.source)
+        build_one(args.destination, args.work.resolve(), args.install_root.resolve(), args.source, transports)
         return 0
     source = fetch(args.work)
     for destination in ("iphoneos-arm64", "iphonesimulator-arm64"):
-        build_one(destination, args.work.resolve(), args.install_root.resolve(), source)
+        build_one(destination, args.work.resolve(), args.install_root.resolve(), source, transports)
     print(f"All iOS FFmpeg destinations installed under {args.install_root}")
     return 0
 

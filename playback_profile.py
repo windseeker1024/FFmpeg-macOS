@@ -14,6 +14,10 @@ VIDEO_COMPAT_DECODERS = "prores dnxhd ffv1"
 SUBTITLE_DECODERS = "subrip ass webvtt movtext text pgssub dvdsub dvbsub"
 SRT_SYMBOL = "CONFIG_LIBSRT_PROTOCOL"
 
+OPTIONAL_TRANSPORTS = {
+    "srtp": ("Enable the direct SRTP protocol", ("srtp",), None),
+}
+
 # Configure names the MP4 text decoder "movtext"; its runtime name is "mov_text".
 COMPONENTS = {
     "demuxer": (
@@ -50,14 +54,46 @@ def srt_flags(enabled: bool) -> list[str]:
     return ["--disable-libsrt"]
 
 
-def verify(build_dir, *, required=(), disabled=()):
+def add_transport_options(parser, *, exclude=()):
+    for name, (help_text, _, _) in OPTIONAL_TRANSPORTS.items():
+        if name not in exclude:
+            parser.add_argument(f"--{name}", action="store_true", help=help_text)
+
+
+def selected_transports(args):
+    return tuple(name for name in OPTIONAL_TRANSPORTS if getattr(args, name.replace("-", "_"), False))
+
+
+def transport_flags(name, enabled):
+    _, protocols, library = OPTIONAL_TRANSPORTS[name]
+    action = "enable" if enabled else "disable"
+    flags = [f"--{action}-protocol={','.join(protocols)}"]
+    if library:
+        flags.append(f"--{action}-{library}")
+    return flags
+
+
+def optional_transport_flags(selected):
+    return [flag for name in OPTIONAL_TRANSPORTS for flag in transport_flags(name, name in selected)]
+
+
+def transport_symbols(name):
+    _, protocols, _ = OPTIONAL_TRANSPORTS[name]
+    return [f"CONFIG_{protocol.upper()}_PROTOCOL" for protocol in protocols]
+
+
+def verify(build_dir, *, required=(), disabled=(), transports=()):
     build_dir = Path(build_dir)
     header = (build_dir / "config_components.h").read_text() + "\n" + (build_dir / "config.h").read_text()
     enabled = set(re.findall(r"^#define ((?:CONFIG|HAVE)_\w+) 1$", header, re.MULTILINE))
-    missing = sorted((set(required_symbols()) | set(required)) - enabled)
+    required = set(required_symbols()) | set(required)
+    disabled = set(disabled)
+    for name in OPTIONAL_TRANSPORTS:
+        (required if name in transports else disabled).update(transport_symbols(name))
+    missing = sorted(required - enabled)
     if missing:
         raise SystemExit("Missing FFmpeg playback components: " + ", ".join(missing))
-    unexpected = sorted(set(disabled) & enabled)
+    unexpected = sorted(disabled & enabled)
     if unexpected:
         raise SystemExit("Unexpected FFmpeg playback components: " + ", ".join(unexpected))
 

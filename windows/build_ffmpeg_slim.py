@@ -547,13 +547,14 @@ def d3d12va_configure_args(enabled: bool) -> list[str]:
 def generate_msys2_script(
     configure_args: list[str], enable_d3d12va: bool = False, enable_srt: bool = False,
     build_profile: str = "tools", features: tuple[str, ...] = (),
+    transports: tuple[str, ...] = (),
 ) -> str:
     """Generate the MSYS2 shell script with runtime build options."""
     sdk_args = build_configure_args("sdk")
     conf_args = ['"$SRC_DIR/configure"']
     conf_args.extend(arg for arg in configure_args[1:] if arg in sdk_args)
     conf_args.extend(('"${profile_options[@]}"', '"${d3d12va_options[@]}"',
-                      '"${srt_options[@]}"', '"${feature_options[@]}"'))
+                      '"${srt_options[@]}"', '"${feature_options[@]}"', '"${transport_options[@]}"'))
     cmd_line = " \\\n  ".join(conf_args)
     tool_options = "\n".join("        " + arg for arg in configure_args if arg not in sdk_args)
     sdk_options = "\n".join("        " + arg for arg in sdk_args if arg not in configure_args)
@@ -566,6 +567,28 @@ def generate_msys2_script(
         f'            feature_options+=({" ".join(tool_feature_args(name))})\n'
         f'            feature_required+=({" ".join(tool_feature_symbols(name))}) ;;'
         for name in TOOL_FEATURES
+    )
+    transport_cases = "\n".join(
+        f'        --{name}) transport_{name.replace("-", "_")}=1; shift ;;'
+        for name in profile.OPTIONAL_TRANSPORTS
+    )
+    transport_help = "\n".join(
+        f'            echo "  --{name}  {help_text}"'
+        for name, (help_text, _, _) in profile.OPTIONAL_TRANSPORTS.items()
+    )
+    transport_defaults = "\n".join(
+        f'transport_{name.replace("-", "_")}={int(name in transports)}'
+        for name in profile.OPTIONAL_TRANSPORTS
+    )
+    transport_config = "\n".join(
+        f'if [[ $transport_{name.replace("-", "_")} == 1 ]]; then\n'
+        f'    transport_options+=({" ".join(profile.transport_flags(name, True))})\n'
+        f'    transport_required+=({" ".join(profile.transport_symbols(name))})\n'
+        f'else\n'
+        f'    transport_options+=({" ".join(profile.transport_flags(name, False))})\n'
+        f'    transport_disabled+=({" ".join(profile.transport_symbols(name))})\n'
+        f'fi'
+        for name in profile.OPTIONAL_TRANSPORTS
     )
     symbols = profile.required_symbols()
     symbols.extend(
@@ -587,6 +610,7 @@ d3d12va={str(enable_d3d12va).lower()}
 srt={str(enable_srt).lower()}
 build_profile={build_profile}
 features=({" ".join(features)})
+{transport_defaults}
 """ + r"""
 # -- locate script directory (follows symlinks) --
 SCRIPT_DIR=$(dirname "$(realpath "$0")")
@@ -606,6 +630,7 @@ while [[ $# -gt 0 ]]; do
         --profile)
             build_profile="$2"; shift 2 ;;
 {feature_cases}
+{transport_cases}
 """ + r"""
         --src-dir)
             SRC_DIR="$2"; shift 2 ;;
@@ -637,6 +662,9 @@ while [[ $# -gt 0 ]]; do
             echo "  --qsv          Enable Intel oneVPL encoders (tools profile)"
             echo "  --svt-av1      Enable the SVT-AV1 encoder (tools profile)"
             echo "  --rubberband   Enable the Rubber Band filter (tools profile)"
+""" + f"""
+{transport_help}
+""" + r"""
             exit 0 ;;
         *)
             echo "[WARN] Unknown argument: $1"; shift ;;
@@ -769,6 +797,11 @@ for feature in "${{features[@]}}"; do
     esac
 done
 
+transport_options=()
+transport_required=()
+transport_disabled=()
+{transport_config}
+
 echo "[INFO] Running configure ..."
 {cmd_line}
 
@@ -794,7 +827,7 @@ if [[ "$build_profile" == sdk ]]; then
         fi
     done
 fi
-for symbol in "${{required_components[@]}}" "${{feature_required[@]}}"; do
+for symbol in "${{required_components[@]}}" "${{feature_required[@]}}" "${{transport_required[@]}}"; do
     if ! grep -Fxq "#define $symbol 1" config_components.h config.h; then
         echo "[ERROR] Missing required FFmpeg component: $symbol" >&2
         exit 1
@@ -802,6 +835,12 @@ for symbol in "${{required_components[@]}}" "${{feature_required[@]}}"; do
 done
 
 echo ""
+for symbol in "${{transport_disabled[@]}}"; do
+    if ! grep -Fxq "#define $symbol 0" config_components.h; then
+        echo "[ERROR] Unexpected FFmpeg component: $symbol" >&2
+        exit 1
+    fi
+done
 echo "[INFO] configure done. Building ..."
 make -j$(nproc)
 
@@ -908,7 +947,9 @@ def main():
         "--src-dir", default=str(_here / "ffmpeg"),
         help=r"FFmpeg source directory (Windows path, default: <script dir>\ffmpeg)",
     )
+    profile.add_transport_options(parser)
     args = parser.parse_args()
+    transports = profile.selected_transports(args)
     features = tuple(name for name in TOOL_FEATURES if vars(args)["feature_" + name])
     if args.profile == "sdk" and features:
         parser.error("QSV, SVT-AV1 and Rubber Band require --profile tools")
@@ -916,6 +957,7 @@ def main():
         args.build_dir = str(_here / ("build-ffmpeg-sdk" if args.profile == "sdk" else "build-ffmpeg"))
     selected_args = build_configure_args(args.profile)
     configure_args = selected_args + d3d12va_configure_args(args.d3d12va) + profile.srt_flags(args.srt)
+    configure_args.extend(profile.optional_transport_flags(transports))
     for feature in features:
         configure_args.extend(tool_feature_args(feature))
 
@@ -948,6 +990,10 @@ def main():
         for x in PROTOCOLS:        print(f"  {x}")
         if args.srt:
             print("  srt")
+        for name in transports:
+            _, protocols, _ = profile.OPTIONAL_TRANSPORTS[name]
+            for protocol in protocols:
+                print(f"  {protocol.removeprefix('lib')}")
         print("--- Video filters ---")
         for x in VIDEO_FILTERS:    print(f"  {x}")
         print("--- Audio filters ---")
@@ -960,7 +1006,7 @@ def main():
 
     _here = Path(__file__).resolve().parent
     base_args = build_configure_args()
-    build_script = generate_msys2_script(base_args, args.d3d12va, args.srt, args.profile, features)
+    build_script = generate_msys2_script(base_args, args.d3d12va, args.srt, args.profile, features, transports)
 
     # Write the shell script next to build_slim.py
     script_path = _here / "build_ffmpeg.sh"

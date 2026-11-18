@@ -389,3 +389,4 @@
 --enable-filter=asetrate
 --disable-d3d12va
 --disable-libsrt
+--disable-protocol=srtp

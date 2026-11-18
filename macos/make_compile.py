@@ -60,6 +60,7 @@ if __name__ == "__main__":
                         help="enable SRT using static libraries and pkg-config files under <root>/<arch>/lib")
     parser.add_argument("--x86-asm", choices=("auto", "on", "off"), default="auto",
                         help="use NASM to optimize the Intel slice and dav1d (default: auto)")
+    profile.add_transport_options(parser)
     args = parser.parse_args()
     nasm = shutil.which("nasm")
     if args.x86_asm == "on" and not nasm:
@@ -78,6 +79,7 @@ if __name__ == "__main__":
                                   text=True).strip()
     clang = subprocess.check_output(["xcrun", "--sdk", "macosx", "--find", "clang"], text=True).strip()
     ar = subprocess.check_output(["xcrun", "--sdk", "macosx", "--find", "ar"], text=True).strip()
+    transports = profile.selected_transports(args)
     srt = args.srt_root is not None
     srt_configs = {
         arch: srt_pkgconfigs(args.srt_root.expanduser().resolve(), arch)
@@ -107,13 +109,13 @@ if __name__ == "__main__":
             "--disable-doc", "--disable-debug", "--disable-ffplay", "--disable-devices",
             "--disable-xlib", "--disable-libxcb", "--enable-videotoolbox",
             "--enable-audiotoolbox", "--enable-securetransport", *profile.configure_flags(),
-            *profile.srt_flags(srt),
+            *profile.srt_flags(srt), *profile.optional_transport_flags(transports),
         ], cwd=ffmpeg_dir, env=env, check=True)
         required = []
         disabled = []
         (required if srt else disabled).append(profile.SRT_SYMBOL)
         (required if x86_asm else disabled).append("HAVE_X86ASM")
-        profile.verify(ffmpeg_dir, required=required, disabled=disabled)
+        profile.verify(ffmpeg_dir, required=required, disabled=disabled, transports=transports)
         subprocess.run(["make", f"-j{cpu_count()}"], cwd=ffmpeg_dir, env=env, check=True)
         subprocess.run(["make", "install"], cwd=ffmpeg_dir, env=env, check=True)
         if srt:
