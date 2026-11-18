@@ -58,6 +58,8 @@ for lib in *.dylib; do
         echo "  Changing $dep -> @rpath/$libname"
         install_name_tool -change "$dep" "@rpath/$libname" "$lib"
     done
+    # Rewriting Mach-O load commands invalidates the linker signature.
+    codesign --force --sign - "$lib"
 done
 
 # Fix executables in bin/: rewrite their build-tree deps to
@@ -81,6 +83,7 @@ if [ -d "$FFMPEG_DIR/bin" ]; then
             install_name_tool -change "$dep" "@executable_path/../lib/$libname" "$tool"
         done
         install_name_tool -add_rpath "@executable_path/../lib" "$tool" 2>/dev/null || true
+        codesign --force --sign - "$tool"
     done
 fi
 

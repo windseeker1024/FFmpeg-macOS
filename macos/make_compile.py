@@ -18,6 +18,7 @@ Full pipeline example (build a universal ~/ffmpeg; macOS floor defaults to 12.0)
 from argparse import ArgumentParser
 from multiprocessing import cpu_count
 import pathlib
+import shutil
 import subprocess
 import sys
 import os
@@ -57,7 +58,14 @@ if __name__ == "__main__":
                              'passed as -mmacosx-version-min and MACOSX_DEPLOYMENT_TARGET.')
     parser.add_argument("--srt-root", type=pathlib.Path,
                         help="enable SRT using static libraries and pkg-config files under <root>/<arch>/lib")
+    parser.add_argument("--x86-asm", choices=("auto", "on", "off"), default="auto",
+                        help="use NASM to optimize the Intel slice and dav1d (default: auto)")
     args = parser.parse_args()
+    nasm = shutil.which("nasm")
+    if args.x86_asm == "on" and not nasm:
+        parser.error("--x86-asm=on requires NASM on PATH")
+    intel_asm = args.x86_asm != "off" and bool(nasm)
+    print(f"Intel assembly: {'enabled' if intel_asm else 'disabled'}")
     ffmpeg_dir = pathlib.Path(args.ffmpeg_dir).absolute()
     target_dir = pathlib.Path(args.target_dir).absolute()
     print(f"Compile... {ffmpeg_dir}")
@@ -81,25 +89,31 @@ if __name__ == "__main__":
         deps = target_dir / "deps" / arch
         dav1d.build(target_dir, deps / "dav1d-build", deps, system="darwin", arch=arch,
                     cc=[clang], ar=[ar],
-                    flags=["-arch", arch, "-isysroot", sdk, f"-mmacosx-version-min={args.macos_min}"])
+                    flags=["-arch", arch, "-isysroot", sdk, f"-mmacosx-version-min={args.macos_min}"],
+                    x86_asm=intel_asm)
         pkgconfigs = [deps / "lib/pkgconfig"]
         if srt:
             pkgconfigs.append(srt_configs[arch])
         env = profile.apple_sdk_env(sdk, target_dir, *pkgconfigs)
         prefix = target_dir / ("install_" + arch)
+        x86_asm = arch == "x86_64" and intel_asm
         subprocess.run([
             "./configure", "--enable-cross-compile",
             f"--prefix={prefix}",
             "--enable-shared", "--disable-static", f"--arch={arch}",
             f"--cc=clang -arch {arch} -mmacosx-version-min={args.macos_min}",
-            f"--sysroot={sdk}", "--pkg-config=pkg-config", "--pkg-config-flags=--static", "--disable-x86asm",
+            f"--sysroot={sdk}", "--pkg-config=pkg-config", "--pkg-config-flags=--static",
+            "--enable-x86asm" if x86_asm else "--disable-x86asm",
             "--disable-doc", "--disable-debug", "--disable-ffplay", "--disable-devices",
             "--disable-xlib", "--disable-libxcb", "--enable-videotoolbox",
             "--enable-audiotoolbox", "--enable-securetransport", *profile.configure_flags(),
             *profile.srt_flags(srt),
         ], cwd=ffmpeg_dir, env=env, check=True)
-        profile.verify(ffmpeg_dir, required=(profile.SRT_SYMBOL,) if srt else (),
-                       disabled=() if srt else (profile.SRT_SYMBOL,))
+        required = []
+        disabled = []
+        (required if srt else disabled).append(profile.SRT_SYMBOL)
+        (required if x86_asm else disabled).append("HAVE_X86ASM")
+        profile.verify(ffmpeg_dir, required=required, disabled=disabled)
         subprocess.run(["make", f"-j{cpu_count()}"], cwd=ffmpeg_dir, env=env, check=True)
         subprocess.run(["make", "install"], cwd=ffmpeg_dir, env=env, check=True)
         if srt:

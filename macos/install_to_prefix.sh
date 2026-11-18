@@ -88,6 +88,13 @@ else
     echo "  FAIL installed ffprobe could not load HLS and DASH"
     FAIL=1
 fi
+if decoders=$("$PREFIX/bin/ffprobe" -hide_banner -decoders) &&
+   awk '$2 == "libdav1d" { found=1 } END { exit !found }' <<< "$decoders"; then
+    echo "  OK   ffprobe loaded the libdav1d decoder"
+else
+    echo "  FAIL installed ffprobe could not load libdav1d"
+    FAIL=1
+fi
 
 echo ""
 if [ "$FAIL" -ne 0 ]; then

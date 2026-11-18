@@ -54,6 +54,7 @@ def build(
     cc: list[str],
     ar: list[str],
     flags: list[str],
+    x86_asm: bool = True,
 ) -> None:
     if not shutil.which("meson") or not shutil.which("ninja"):
         raise SystemExit("Install Meson and Ninja to build the target's static dav1d library")
@@ -86,7 +87,7 @@ def build(
     ]
     if (build_dir / "meson-private/coredata.dat").is_file():
         options.append("--wipe")
-    if cpu == "x86_64" and not shutil.which("nasm"):
+    if cpu == "x86_64" and (not x86_asm or not shutil.which("nasm")):
         options.append("-Denable_asm=false")
     subprocess.run(options, check=True)
     subprocess.run(["meson", "install", "-C", str(build_dir)], check=True)
