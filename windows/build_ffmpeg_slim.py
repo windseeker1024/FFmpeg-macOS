@@ -868,6 +868,10 @@ if [[ "$srt" == true ]]; then
     srt_prefix=$(pkg-config --variable=prefix srt)
     dll_dirs+=("$srt_prefix/bin")
 fi
+if [[ "$transport_rist" == 1 ]]; then
+    rist_prefix=$(pkg-config --variable=prefix librist)
+    dll_dirs+=("$rist_prefix/bin")
+fi
 dll_dirs+=("/mingw64/bin")
 runtime=("$PREFIX"/bin/*.dll "$PREFIX"/bin/*.exe)
 for ((index = 0; index < ${{#runtime[@]}}; index++)); do
@@ -884,7 +888,7 @@ for ((index = 0; index < ${{#runtime[@]}}; index++)); do
             fi
         done
         case "$dll" in
-            libdav1d*.dll|libxml2*.dll|libsrt*.dll)
+            libdav1d*.dll|libxml2*.dll|libsrt*.dll|librist*.dll)
                 if [[ ! -f "$PREFIX/bin/$dll" ]]; then
                     echo "[ERROR] Missing runtime dependency $dll" >&2
                     exit 1

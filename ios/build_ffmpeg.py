@@ -177,8 +177,8 @@ def main() -> int:
                        help="existing FFmpeg source tree (skips fetch)")
     build_all = sub.add_parser("build-all", help="build iphoneos + simulator arm64")
 
-    profile.add_transport_options(build)
-    profile.add_transport_options(build_all)
+    profile.add_transport_options(build, exclude=("rist",))
+    profile.add_transport_options(build_all, exclude=("rist",))
     args = parser.parse_args()
     if shutil.which("xcodebuild") is None:
         fail("Xcode command line tools are required (xcodebuild)")

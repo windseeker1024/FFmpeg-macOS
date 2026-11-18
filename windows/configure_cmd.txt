@@ -391,3 +391,5 @@
 --disable-libsrt
 --disable-protocol=srtp
 --disable-protocol=rtmpt,rtmpts
+--disable-protocol=librist
+--disable-librist

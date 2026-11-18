@@ -7,6 +7,7 @@ build_profile=tools
 features=()
 transport_srtp=0
 transport_rtmp_tunnel=0
+transport_rist=0
 
 # -- locate script directory (follows symlinks) --
 SCRIPT_DIR=$(dirname "$(realpath "$0")")
@@ -33,6 +34,7 @@ while [[ $# -gt 0 ]]; do
             features+=("rubberband"); shift ;;
         --srtp) transport_srtp=1; shift ;;
         --rtmp-tunnel) transport_rtmp_tunnel=1; shift ;;
+        --rist) transport_rist=1; shift ;;
 
         --src-dir)
             SRC_DIR="$2"; shift 2 ;;
@@ -67,6 +69,7 @@ while [[ $# -gt 0 ]]; do
 
             echo "  --srtp  Enable the direct SRTP protocol"
             echo "  --rtmp-tunnel  Enable RTMPT and certificate-verified RTMPTS"
+            echo "  --rist  Enable RIST using the target librist development package"
 
             exit 0 ;;
         *)
@@ -363,6 +366,13 @@ if [[ $transport_rtmp_tunnel == 1 ]]; then
 else
     transport_options+=(--disable-protocol=rtmpt,rtmpts)
     transport_disabled+=(CONFIG_RTMPT_PROTOCOL CONFIG_RTMPTS_PROTOCOL)
+fi
+if [[ $transport_rist == 1 ]]; then
+    transport_options+=(--enable-protocol=librist --enable-librist)
+    transport_required+=(CONFIG_LIBRIST_PROTOCOL)
+else
+    transport_options+=(--disable-protocol=librist --disable-librist)
+    transport_disabled+=(CONFIG_LIBRIST_PROTOCOL)
 fi
 if [[ "$transport_rtmp_tunnel" == 1 ]]; then
     bash "$SCRIPT_DIR/../patches/apply-rtmpts-patch.sh" "$SRC_DIR"
@@ -717,6 +727,10 @@ if [[ "$srt" == true ]]; then
     srt_prefix=$(pkg-config --variable=prefix srt)
     dll_dirs+=("$srt_prefix/bin")
 fi
+if [[ "$transport_rist" == 1 ]]; then
+    rist_prefix=$(pkg-config --variable=prefix librist)
+    dll_dirs+=("$rist_prefix/bin")
+fi
 dll_dirs+=("/mingw64/bin")
 runtime=("$PREFIX"/bin/*.dll "$PREFIX"/bin/*.exe)
 for ((index = 0; index < ${#runtime[@]}; index++)); do
@@ -733,7 +747,7 @@ for ((index = 0; index < ${#runtime[@]}; index++)); do
             fi
         done
         case "$dll" in
-            libdav1d*.dll|libxml2*.dll|libsrt*.dll)
+            libdav1d*.dll|libxml2*.dll|libsrt*.dll|librist*.dll)
                 if [[ ! -f "$PREFIX/bin/$dll" ]]; then
                     echo "[ERROR] Missing runtime dependency $dll" >&2
                     exit 1

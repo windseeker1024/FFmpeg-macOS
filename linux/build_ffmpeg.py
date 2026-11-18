@@ -47,7 +47,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__,
         epilog="Install the development packages for OpenSSL, libxml2 and dav1d. "
-               "Install libva and libdrm for VA-API, or the SRT development package for SRT.",
+               "Install libva and libdrm for VA-API, libsrt for SRT, or librist for RIST.",
     )
     parser.add_argument("--source", type=Path, required=True, help="unconfigured FFmpeg 8.1 source tree")
     parser.add_argument("--prefix", type=Path, default=Path("~/ffmpeg-linux"), help="installation directory")

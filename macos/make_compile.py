@@ -28,17 +28,17 @@ import dav1d
 import playback_profile as profile
 
 
-def srt_pkgconfigs(root: pathlib.Path, arch: str) -> pathlib.Path:
+def static_pkgconfigs(root: pathlib.Path, arch: str, library: str, package: str) -> pathlib.Path:
     libdir = root / arch / "lib"
-    archive = libdir / "libsrt.a"
-    pc = libdir / "pkgconfig/srt.pc"
+    archive = libdir / f"{library}.a"
+    pc = libdir / "pkgconfig" / f"{package}.pc"
     if not archive.is_file() or not pc.is_file():
-        raise SystemExit(f"SRT requires {archive} and {pc}")
+        raise SystemExit(f"Static {package} requires {archive} and {pc}")
     subprocess.run(["lipo", "-verify_arch", arch, str(archive)], check=True)
     return pc.parent
 
 
-def verify_srt_linkage(prefix: pathlib.Path) -> None:
+def verify_static_linkage(prefix: pathlib.Path) -> None:
     for library in (prefix / "lib").glob("libavformat.*.dylib"):
         if library.is_symlink():
             continue
@@ -46,7 +46,7 @@ def verify_srt_linkage(prefix: pathlib.Path) -> None:
         for line in linked.splitlines()[2:]:
             name = line.split(" (compatibility version", 1)[0].strip()
             if name and not name.startswith(("/usr/lib/", "/System/Library/", str(prefix) + "/")):
-                raise SystemExit(f"SRT requires static third-party dependencies, but {library.name} links {name}")
+                raise SystemExit(f"Optional transports require static third-party dependencies, but {library.name} links {name}")
 
 
 if __name__ == "__main__":
@@ -60,7 +60,9 @@ if __name__ == "__main__":
                         help="enable SRT using static libraries and pkg-config files under <root>/<arch>/lib")
     parser.add_argument("--x86-asm", choices=("auto", "on", "off"), default="auto",
                         help="use NASM to optimize the Intel slice and dav1d (default: auto)")
-    profile.add_transport_options(parser)
+    parser.add_argument("--rist-root", type=pathlib.Path,
+                        help="enable RIST using static librist and pkg-config files under <root>/<arch>/lib")
+    profile.add_transport_options(parser, exclude=("rist",))
     args = parser.parse_args()
     nasm = shutil.which("nasm")
     if args.x86_asm == "on" and not nasm:
@@ -80,12 +82,22 @@ if __name__ == "__main__":
     clang = subprocess.check_output(["xcrun", "--sdk", "macosx", "--find", "clang"], text=True).strip()
     ar = subprocess.check_output(["xcrun", "--sdk", "macosx", "--find", "ar"], text=True).strip()
     transports = profile.selected_transports(args)
+    if args.rist_root:
+        transports += ("rist",)
     profile.prepare_source(ffmpeg_dir, transports)
     srt = args.srt_root is not None
-    srt_configs = {
-        arch: srt_pkgconfigs(args.srt_root.expanduser().resolve(), arch)
+    transport_dependencies = [
+        (root.expanduser().resolve(), library, package)
+        for root, library, package in (
+            (args.srt_root, "libsrt", "srt"),
+            (args.rist_root, "librist", "librist"),
+        ) if root
+    ]
+    static_configs = {
+        arch: [static_pkgconfigs(root, arch, library, package)
+               for root, library, package in transport_dependencies]
         for arch in ("arm64", "x86_64")
-    } if srt else {}
+    }
     for arch in ("arm64", "x86_64"):
         if (ffmpeg_dir / "ffbuild/config.mak").is_file():
             subprocess.run(["make", "distclean"], cwd=ffmpeg_dir, check=True)
@@ -94,9 +106,7 @@ if __name__ == "__main__":
                     cc=[clang], ar=[ar],
                     flags=["-arch", arch, "-isysroot", sdk, f"-mmacosx-version-min={args.macos_min}"],
                     x86_asm=intel_asm)
-        pkgconfigs = [deps / "lib/pkgconfig"]
-        if srt:
-            pkgconfigs.append(srt_configs[arch])
+        pkgconfigs = [deps / "lib/pkgconfig", *static_configs[arch]]
         env = profile.apple_sdk_env(sdk, target_dir, *pkgconfigs)
         prefix = target_dir / ("install_" + arch)
         x86_asm = arch == "x86_64" and intel_asm
@@ -119,5 +129,5 @@ if __name__ == "__main__":
         profile.verify(ffmpeg_dir, required=required, disabled=disabled, transports=transports)
         subprocess.run(["make", f"-j{cpu_count()}"], cwd=ffmpeg_dir, env=env, check=True)
         subprocess.run(["make", "install"], cwd=ffmpeg_dir, env=env, check=True)
-        if srt:
-            verify_srt_linkage(prefix)
+        if transport_dependencies:
+            verify_static_linkage(prefix)

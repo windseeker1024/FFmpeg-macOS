@@ -18,6 +18,7 @@ SRT_SYMBOL = "CONFIG_LIBSRT_PROTOCOL"
 OPTIONAL_TRANSPORTS = {
     "srtp": ("Enable the direct SRTP protocol", ("srtp",), None),
     "rtmp-tunnel": ("Enable RTMPT and certificate-verified RTMPTS", ("rtmpt", "rtmpts"), None),
+    "rist": ("Enable RIST using the target librist development package", ("librist",), "librist"),
 }
 
 # Configure names the MP4 text decoder "movtext"; its runtime name is "mov_text".

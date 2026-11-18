@@ -166,14 +166,42 @@ def verify_rtmp_tunnel(ffmpeg: Path, fixture: Path) -> None:
     print("RTMPT and RTMPTS decoded video. Untrusted certificates and mismatched hostnames were rejected.")
 
 
+def verify_rist(ffmpeg: Path, fixture: Path) -> None:
+    port = udp_port()
+    receiver = subprocess.Popen([
+        str(ffmpeg), "-nostdin", "-v", "error", "-rw_timeout", "5000000", "-progress", "pipe:1",
+        "-i", f"rist://@127.0.0.1:{port}", "-frames:v", "3", "-f", "null", "-",
+    ], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        sleep(0.25)
+        sender = subprocess.Popen([
+            str(ffmpeg), "-nostdin", "-v", "error", "-re", "-stream_loop", "-1",
+            "-i", str(fixture), "-c", "copy", "-f", "mpegts", f"rist://127.0.0.1:{port}",
+        ])
+        try:
+            output, errors = receiver.communicate(timeout=15)
+            if receiver.returncode or "frame=3" not in output.splitlines():
+                raise RuntimeError(f"RIST did not decode three video frames: {errors}")
+        finally:
+            sender.kill()
+            sender.wait()
+    finally:
+        receiver.kill()
+        receiver.wait()
+    print("RIST decoded three video frames over loopback")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("ffmpeg", type=Path)
     parser.add_argument("fixture", type=Path, help="an H.264 MP4 with periodic keyframes")
     parser.add_argument("--srtp", action="store_true", help="verify encrypted RTP playback")
     parser.add_argument("--rtmp-tunnel", action="store_true", help="verify RTMPT and RTMPTS TLS trust")
+    parser.add_argument("--rist", action="store_true", help="verify RIST playback")
     args = parser.parse_args()
     if args.srtp:
         verify_srtp(args.ffmpeg.expanduser().resolve(), args.fixture.resolve())
     if args.rtmp_tunnel:
         verify_rtmp_tunnel(args.ffmpeg.expanduser().resolve(), args.fixture.resolve())
+    if args.rist:
+        verify_rist(args.ffmpeg.expanduser().resolve(), args.fixture.resolve())

@@ -159,8 +159,8 @@ def main() -> int:
     build.add_argument("--abi", required=True, choices=ABIS)
     build_all = sub.add_parser("build-all")
 
-    profile.add_transport_options(build)
-    profile.add_transport_options(build_all)
+    profile.add_transport_options(build, exclude=("rist",))
+    profile.add_transport_options(build_all, exclude=("rist",))
     args = parser.parse_args()
     ndk = find_ndk()
     print(f"NDK: {ndk}")
