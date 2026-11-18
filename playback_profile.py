@@ -31,7 +31,7 @@ def required_symbols():
 def verify(build_dir, *, required=(), disabled=()):
     build_dir = Path(build_dir)
     header = (build_dir / "config_components.h").read_text() + "\n" + (build_dir / "config.h").read_text()
-    enabled = set(re.findall(r"^#define (CONFIG_\w+) 1$", header, re.MULTILINE))
+    enabled = set(re.findall(r"^#define ((?:CONFIG|HAVE)_\w+) 1$", header, re.MULTILINE))
     missing = sorted((set(required_symbols()) | set(required)) - enabled)
     if missing:
         raise SystemExit("Missing FFmpeg playback components: " + ", ".join(missing))
