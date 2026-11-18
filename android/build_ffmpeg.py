@@ -97,6 +97,7 @@ def fetch(work: Path) -> Path:
 def build_one(abi: str, work: Path, install_root: Path, ndk: Path,
               source: Path, transports: tuple[str, ...]) -> Path:
     arch = {"arm64-v8a": "aarch64", "x86_64": "x86_64"}[abi]
+    profile.prepare_source(source, transports)
     bin_dir = toolchain_bin(ndk)
     cc = bin_dir / f"{arch}-linux-android{ANDROID_API}-clang"
     if not cc.is_file():

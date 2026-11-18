@@ -390,3 +390,4 @@
 --disable-d3d12va
 --disable-libsrt
 --disable-protocol=srtp
+--disable-protocol=rtmpt,rtmpts

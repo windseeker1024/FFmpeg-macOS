@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import subprocess
 from pathlib import Path
 
 AUDIO_COMPAT_DECODERS = (
@@ -16,6 +17,7 @@ SRT_SYMBOL = "CONFIG_LIBSRT_PROTOCOL"
 
 OPTIONAL_TRANSPORTS = {
     "srtp": ("Enable the direct SRTP protocol", ("srtp",), None),
+    "rtmp-tunnel": ("Enable RTMPT and certificate-verified RTMPTS", ("rtmpt", "rtmpts"), None),
 }
 
 # Configure names the MP4 text decoder "movtext"; its runtime name is "mov_text".
@@ -75,6 +77,12 @@ def transport_flags(name, enabled):
 
 def optional_transport_flags(selected):
     return [flag for name in OPTIONAL_TRANSPORTS for flag in transport_flags(name, name in selected)]
+
+
+def prepare_source(source, transports):
+    if "rtmp-tunnel" in transports:
+        patcher = Path(__file__).resolve().parent / "patches/apply-rtmpts-patch.sh"
+        subprocess.run(["bash", str(patcher), str(Path(source).resolve())], check=True)
 
 
 def transport_symbols(name):

@@ -6,6 +6,7 @@ srt=false
 build_profile=tools
 features=()
 transport_srtp=0
+transport_rtmp_tunnel=0
 
 # -- locate script directory (follows symlinks) --
 SCRIPT_DIR=$(dirname "$(realpath "$0")")
@@ -31,6 +32,7 @@ while [[ $# -gt 0 ]]; do
         --rubberband)
             features+=("rubberband"); shift ;;
         --srtp) transport_srtp=1; shift ;;
+        --rtmp-tunnel) transport_rtmp_tunnel=1; shift ;;
 
         --src-dir)
             SRC_DIR="$2"; shift 2 ;;
@@ -64,6 +66,7 @@ while [[ $# -gt 0 ]]; do
             echo "  --rubberband   Enable the Rubber Band filter (tools profile)"
 
             echo "  --srtp  Enable the direct SRTP protocol"
+            echo "  --rtmp-tunnel  Enable RTMPT and certificate-verified RTMPTS"
 
             exit 0 ;;
         *)
@@ -353,6 +356,16 @@ if [[ $transport_srtp == 1 ]]; then
 else
     transport_options+=(--disable-protocol=srtp)
     transport_disabled+=(CONFIG_SRTP_PROTOCOL)
+fi
+if [[ $transport_rtmp_tunnel == 1 ]]; then
+    transport_options+=(--enable-protocol=rtmpt,rtmpts)
+    transport_required+=(CONFIG_RTMPT_PROTOCOL CONFIG_RTMPTS_PROTOCOL)
+else
+    transport_options+=(--disable-protocol=rtmpt,rtmpts)
+    transport_disabled+=(CONFIG_RTMPT_PROTOCOL CONFIG_RTMPTS_PROTOCOL)
+fi
+if [[ "$transport_rtmp_tunnel" == 1 ]]; then
+    bash "$SCRIPT_DIR/../patches/apply-rtmpts-patch.sh" "$SRC_DIR"
 fi
 
 echo "[INFO] Running configure ..."

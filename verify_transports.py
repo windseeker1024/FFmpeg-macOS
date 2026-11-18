@@ -5,10 +5,16 @@ from __future__ import annotations
 
 import argparse
 from base64 import b64encode
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from select import select
 import socket
+import ssl
 import subprocess
+import sys
 import tempfile
+from threading import Thread
 from time import monotonic, sleep
 
 
@@ -58,11 +64,116 @@ def verify_srtp(ffmpeg: Path, fixture: Path) -> None:
     print("SRTP decoded three authenticated frames and rejected the wrong key")
 
 
+@contextmanager
+def tunnel_endpoint(tls=None, backend_port=None):
+    requests = []
+    upstream = None
+
+    class TunnelHandler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *_args):
+            pass
+
+        def do_POST(self):
+            nonlocal upstream
+            requests.append(self.path)
+            data = self.rfile.read(int(self.headers["Content-Length"]))
+            if backend_port is None:
+                self.send_error(410)
+                return
+            if self.path == "/open/1":
+                upstream = socket.create_connection(("127.0.0.1", backend_port), timeout=2)
+                body = b"fixture\n"
+            else:
+                body = b"\x01"
+                if self.path.startswith("/send/"):
+                    upstream.sendall(data)
+                if select([upstream], [], [], 0.05)[0]:
+                    body += upstream.recv(65536)
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    class TunnelServer(ThreadingHTTPServer):
+        def handle_error(self, request, address):
+            if not isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError)):
+                super().handle_error(request, address)
+
+    with TunnelServer(("127.0.0.1", 0), TunnelHandler) as server:
+        if tls:
+            server.socket = tls.wrap_socket(server.socket, server_side=True)
+        thread = Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            yield server.server_port, requests
+        finally:
+            server.shutdown()
+            thread.join()
+            if upstream:
+                upstream.close()
+
+
+@contextmanager
+def rtmp_sender(ffmpeg: Path, fixture: Path):
+    with socket.socket() as reservation:
+        reservation.bind(("127.0.0.1", 0))
+        port = reservation.getsockname()[1]
+    sender = subprocess.Popen([
+        str(ffmpeg), "-nostdin", "-v", "error", "-stream_loop", "-1", "-i", str(fixture),
+        "-c", "copy", "-listen", "1", "-f", "flv", f"rtmp://127.0.0.1:{port}/app/stream",
+    ], stderr=subprocess.DEVNULL)
+    try:
+        sleep(0.25)
+        yield port
+    finally:
+        sender.kill()
+        sender.wait()
+
+
+def verify_rtmp_tunnel(ffmpeg: Path, fixture: Path) -> None:
+    with tempfile.TemporaryDirectory(prefix="ffmpeg-rtmpt-") as directory:
+        cert = Path(directory) / "cert.pem"
+        key = Path(directory) / "key.pem"
+        subprocess.run([
+            "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+            "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost",
+            "-keyout", str(key), "-out", str(cert),
+        ], check=True, capture_output=True)
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(cert, key)
+        def receive(scheme, hostname, port, trust):
+            options = ["-ca_file", str(cert)] if trust else []
+            return subprocess.run([
+                str(ffmpeg), "-nostdin", "-v", "error", "-rw_timeout", "2000000", *options,
+                "-progress", "pipe:1", "-i", f"{scheme}://{hostname}:{port}/app/stream",
+                "-frames:v", "3", "-f", "null", "-",
+            ], capture_output=True, text=True, timeout=10)
+
+        for scheme, context in (("rtmpt", None), ("rtmpts", tls)):
+            with rtmp_sender(ffmpeg, fixture) as backend, tunnel_endpoint(context, backend) as (port, requests):
+                result = receive(scheme, "localhost", port, context is not None)
+                if result.returncode or "frame=3" not in result.stdout.splitlines() or len(requests) < 2:
+                    raise RuntimeError(f"{scheme}: {requests} {result.stderr}")
+        for hostname, trust in (("localhost", False), ("127.0.0.1", True)):
+            with tunnel_endpoint(tls) as (port, requests):
+                result = receive("rtmpts", hostname, port, trust)
+                if requests or not result.returncode or not any(
+                    word in result.stderr.lower() for word in ("certificate", "verify", "hostname")
+                ):
+                    raise RuntimeError(f"RTMPTS {hostname} trust={trust}: {requests} {result.stderr}")
+    print("RTMPT and RTMPTS decoded video. Untrusted certificates and mismatched hostnames were rejected.")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("ffmpeg", type=Path)
     parser.add_argument("fixture", type=Path, help="an H.264 MP4 with periodic keyframes")
     parser.add_argument("--srtp", action="store_true", help="verify encrypted RTP playback")
+    parser.add_argument("--rtmp-tunnel", action="store_true", help="verify RTMPT and RTMPTS TLS trust")
     args = parser.parse_args()
     if args.srtp:
         verify_srtp(args.ffmpeg.expanduser().resolve(), args.fixture.resolve())
+    if args.rtmp_tunnel:
+        verify_rtmp_tunnel(args.ffmpeg.expanduser().resolve(), args.fixture.resolve())

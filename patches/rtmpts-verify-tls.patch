@@ -1,0 +1,92 @@
+--- a/libavformat/rtmphttp.c
++++ b/libavformat/rtmphttp.c
+@@ -25,6 +25,7 @@
+  */
+
+ #include "libavutil/avstring.h"
++#include "libavutil/dict.h"
+ #include "libavutil/mem.h"
+ #include "libavutil/opt.h"
+ #include "libavutil/time.h"
+@@ -58,7 +59,7 @@
+     uint8_t c;
+     int ret;
+
+-    ff_url_join(uri, sizeof(uri), "http", NULL, rt->host, rt->port,
++    ff_url_join(uri, sizeof(uri), rt->tls ? "https" : "http", NULL, rt->host, rt->port,
+                 "/%s/%s/%d", cmd, rt->client_id, rt->seq++);
+
+     av_opt_set_bin(rt->stream->priv_data, "post_data", rt->out_data,
+@@ -180,7 +181,7 @@
+     return ret;
+ }
+
+-static int rtmp_http_open(URLContext *h, const char *uri, int flags)
++static int rtmp_http_open(URLContext *h, const char *uri, int flags, AVDictionary **options)
+ {
+     RTMP_HTTPContext *rt = h->priv_data;
+     char headers[1024], url[1024];
+@@ -197,6 +198,9 @@
+      * A successful connect resets the consecutive index that is used
+      * in the URLs. */
+     if (rt->tls) {
++        /* The tunneled HTTPS connection must authenticate the server. */
++        if ((ret = av_dict_set(options, "tls_verify", "1", 0)) < 0)
++            return ret;
+         if (rt->port < 0)
+             rt->port = RTMPTS_DEFAULT_PORT;
+         ff_url_join(url, sizeof(url), "https", NULL, rt->host, rt->port, "/open/1");
+@@ -219,16 +223,12 @@
+     av_opt_set(rt->stream->priv_data, "multiple_requests", "1", 0);
+     av_opt_set_bin(rt->stream->priv_data, "post_data", "", 1, 0);
+
+-    if (!rt->stream->protocol_whitelist && h->protocol_whitelist) {
+-        rt->stream->protocol_whitelist = av_strdup(h->protocol_whitelist);
+-        if (!rt->stream->protocol_whitelist) {
+-            ret = AVERROR(ENOMEM);
+-            goto fail;
+-        }
+-    }
+-
+-    /* open the http context */
+-    if ((ret = ffurl_connect(rt->stream, NULL)) < 0)
++    rt->stream->rw_timeout = h->rw_timeout;
++    if ((ret = av_opt_set_dict(rt->stream, options)) < 0)
++        goto fail;
++
++    /* Forward certificate options and the protocol restrictions to HTTPS. */
++    if ((ret = ffurl_connect(rt->stream, options)) < 0)
+         goto fail;
+
+     /* read the server reply which contains a unique ID */
+@@ -274,12 +274,12 @@
+
+ const URLProtocol ff_ffrtmphttp_protocol = {
+     .name           = "ffrtmphttp",
+-    .url_open       = rtmp_http_open,
++    .url_open2      = rtmp_http_open,
+     .url_read       = rtmp_http_read,
+     .url_write      = rtmp_http_write,
+     .url_close      = rtmp_http_close,
+     .priv_data_size = sizeof(RTMP_HTTPContext),
+     .flags          = URL_PROTOCOL_FLAG_NETWORK,
+     .priv_data_class= &ffrtmphttp_class,
+-    .default_whitelist = "https,http,tcp,tls",
++    .default_whitelist = "https,http,tcp,tls,httpproxy",
+ };
+--- a/libavformat/rtmpproto.c
++++ b/libavformat/rtmpproto.c
+@@ -2727,8 +2727,11 @@
+         return AVERROR(EINVAL);
+     }
+     if (!strcmp(proto, "rtmpt") || !strcmp(proto, "rtmpts")) {
+-        if (!strcmp(proto, "rtmpts"))
+-            av_dict_set(opts, "ffrtmphttp_tls", "1", AV_DICT_MATCH_CASE);
++        if (!strcmp(proto, "rtmpts") &&
++            (ret = av_dict_set(opts, "ffrtmphttp_tls", "1", 0)) < 0)
++            goto fail;
++        if ((ret = av_dict_set_int(opts, "rw_timeout", s->rw_timeout, 0)) < 0)
++            goto fail;
+
+         /* open the http tunneling connection */
+         ff_url_join(buf, sizeof(buf), "ffrtmphttp", NULL, hostname, port, NULL);

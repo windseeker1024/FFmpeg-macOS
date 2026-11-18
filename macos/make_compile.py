@@ -80,6 +80,7 @@ if __name__ == "__main__":
     clang = subprocess.check_output(["xcrun", "--sdk", "macosx", "--find", "clang"], text=True).strip()
     ar = subprocess.check_output(["xcrun", "--sdk", "macosx", "--find", "ar"], text=True).strip()
     transports = profile.selected_transports(args)
+    profile.prepare_source(ffmpeg_dir, transports)
     srt = args.srt_root is not None
     srt_configs = {
         arch: srt_pkgconfigs(args.srt_root.expanduser().resolve(), arch)

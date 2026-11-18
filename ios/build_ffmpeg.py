@@ -105,6 +105,7 @@ def build_one(destination: str, work: Path, install_root: Path,
         source = fetch(work)
     if not (source / "configure").is_file():
         fail(f"no FFmpeg configure script at {source}; run the fetch command")
+    profile.prepare_source(source, transports)
 
     sdk_path = xcrun("--sdk", sdk, "--show-sdk-path")
     clang = xcrun("--sdk", sdk, "--find", "clang")

@@ -21,6 +21,7 @@ VAAPI_SYMBOLS = (
 
 def build(source: Path, build_dir: Path, prefix: Path, jobs: int, vaapi: bool, srt: bool, transports: tuple[str, ...]) -> None:
     build_dir.mkdir(parents=True, exist_ok=True)
+    profile.prepare_source(source, transports)
     configure = [
         str(source / "configure"), f"--prefix={prefix}",
         "--enable-shared", "--disable-static", "--disable-autodetect",

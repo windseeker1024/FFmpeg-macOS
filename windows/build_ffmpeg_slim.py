@@ -801,6 +801,9 @@ transport_options=()
 transport_required=()
 transport_disabled=()
 {transport_config}
+if [[ "$transport_rtmp_tunnel" == 1 ]]; then
+    bash "$SCRIPT_DIR/../patches/apply-rtmpts-patch.sh" "$SRC_DIR"
+fi
 
 echo "[INFO] Running configure ..."
 {cmd_line}
