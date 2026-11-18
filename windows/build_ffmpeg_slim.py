@@ -420,6 +420,7 @@ THIRD_PARTY_LIBS = {
 }
 
 # The slim build disables FFmpeg defaults, so include every playback requirement.
+AUDIO_DECODERS.extend(name for name in profile.AUDIO_COMPAT_DECODERS.split() if name not in AUDIO_DECODERS)
 for components, category in [(DEMUXERS, "demuxer"), (PROTOCOLS, "protocol"),
                              (MUXERS, "muxer")]:
     components.extend(name for name in profile.COMPONENTS[category].split() if name not in components)
