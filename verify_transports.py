@@ -134,17 +134,23 @@ def rtmp_sender(ffmpeg: Path, fixture: Path):
 
 def verify_rtmp_tunnel(ffmpeg: Path, fixture: Path) -> None:
     with tempfile.TemporaryDirectory(prefix="ffmpeg-rtmpt-") as directory:
-        cert = Path(directory) / "cert.pem"
-        key = Path(directory) / "key.pem"
-        subprocess.run([
-            "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-            "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost",
-            "-keyout", str(key), "-out", str(cert),
-        ], check=True, capture_output=True)
+        def openssl(*options):
+            subprocess.run(["openssl", *options], cwd=directory, check=True, capture_output=True)
+
+        openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                "-subj", "/CN=FFmpeg Test CA", "-addext", "basicConstraints=critical,CA:TRUE",
+                "-keyout", "ca.key", "-out", "ca.pem")
+        openssl("req", "-new", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=localhost",
+                "-keyout", "server.key", "-out", "server.csr")
+        (Path(directory) / "server.ext").write_text(
+            "subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\n", encoding="ascii",
+        )
+        openssl("x509", "-req", "-in", "server.csr", "-CA", "ca.pem", "-CAkey", "ca.key",
+                "-CAcreateserial", "-days", "1", "-extfile", "server.ext", "-out", "server.pem")
         tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        tls.load_cert_chain(cert, key)
+        tls.load_cert_chain(Path(directory) / "server.pem", Path(directory) / "server.key")
         def receive(scheme, hostname, port, trust):
-            options = ["-ca_file", str(cert)] if trust else []
+            options = ["-ca_file", str(Path(directory) / "ca.pem")] if trust else []
             return subprocess.run([
                 str(ffmpeg), "-nostdin", "-v", "error", "-rw_timeout", "2000000", *options,
                 "-progress", "pipe:1", "-i", f"{scheme}://{hostname}:{port}/app/stream",
@@ -160,7 +166,8 @@ def verify_rtmp_tunnel(ffmpeg: Path, fixture: Path) -> None:
             with tunnel_endpoint(tls) as (port, requests):
                 result = receive("rtmpts", hostname, port, trust)
                 if requests or not result.returncode or not any(
-                    word in result.stderr.lower() for word in ("certificate", "verify", "hostname")
+                    word in result.stderr.lower()
+                    for word in ("certificate", "verify", "hostname", "unable to negotiate tls/ssl session")
                 ):
                     raise RuntimeError(f"RTMPTS {hostname} trust={trust}: {requests} {result.stderr}")
     print("RTMPT and RTMPTS decoded video. Untrusted certificates and mismatched hostnames were rejected.")

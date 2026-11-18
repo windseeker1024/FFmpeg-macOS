@@ -72,7 +72,7 @@
      .flags          = URL_PROTOCOL_FLAG_NETWORK,
      .priv_data_class= &ffrtmphttp_class,
 -    .default_whitelist = "https,http,tcp,tls",
-+    .default_whitelist = "https,http,tcp,tls,httpproxy",
++    .default_whitelist = "https,http,tcp,tls,httpproxy,file",
  };
 --- a/libavformat/rtmpproto.c
 +++ b/libavformat/rtmpproto.c
