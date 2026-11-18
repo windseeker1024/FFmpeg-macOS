@@ -359,3 +359,4 @@
 --enable-filter=atempo
 --enable-filter=asetrate
 --enable-filter=rubberband
+--disable-d3d12va

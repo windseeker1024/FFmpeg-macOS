@@ -58,13 +58,16 @@ VIDEO_DECODERS = [
     "h263",          # H.263
 ]
 
+WINDOWS_HWACCEL_CODECS = ("h264", "hevc", "vp9", "av1", "mpeg2", "vc1", "wmv3")
+
 # FFmpeg 8.1 gates both D3D11 pixel formats on the legacy accelerator.
 # Enable the legacy gate and the hardware-device variant for each codec.
 D3D11VA_HWACCELS = [
     f"{codec}_{backend}"
-    for codec in ("h264", "hevc", "vp9", "av1", "mpeg2", "vc1", "wmv3")
+    for codec in WINDOWS_HWACCEL_CODECS
     for backend in ("d3d11va", "d3d11va2")
 ]
+D3D12VA_HWACCELS = [f"{codec}_d3d12va" for codec in WINDOWS_HWACCEL_CODECS]
 
 # Video encoders
 VIDEO_ENCODERS = [
@@ -517,11 +520,18 @@ def find_msys2() -> Path:
 
 
 
-def generate_msys2_script(configure_args: list[str]) -> str:
-    """Generate the MSYS2 shell script with runtime --src-dir / --build-dir / --prefix support."""
+def d3d12va_configure_args(enabled: bool) -> list[str]:
+    if not enabled:
+        return ["--disable-d3d12va"]
+    return ["--enable-d3d12va", *(f"--enable-hwaccel={name}" for name in D3D12VA_HWACCELS)]
+
+
+def generate_msys2_script(configure_args: list[str], enable_d3d12va: bool = False) -> str:
+    """Generate the MSYS2 shell script with runtime build options."""
     # Replace "./configure" with "$SRC_DIR/configure"
     conf_args = list(configure_args)
     conf_args[0] = '"$SRC_DIR/configure"'
+    conf_args.append('"${d3d12va_options[@]}"')
     cmd_line = " \\\n  ".join(conf_args)
 
     symbols = profile.required_symbols()
@@ -532,9 +542,14 @@ def generate_msys2_script(configure_args: list[str]) -> str:
     required_lines = "\n".join("    " + " ".join(symbols[i:i + 4])
                                for i in range(0, len(symbols), 4))
 
-    script = r"""#!/bin/bash
+    d3d12va_symbols = " ".join(f"CONFIG_{name.upper()}_HWACCEL" for name in D3D12VA_HWACCELS)
+    d3d12va_enabled = " ".join(d3d12va_configure_args(True))
+    d3d12va_disabled = " ".join(d3d12va_configure_args(False))
+    script = f"""#!/bin/bash
 set -e
 
+d3d12va={str(enable_d3d12va).lower()}
+""" + r"""
 # -- locate script directory (follows symlinks) --
 SCRIPT_DIR=$(dirname "$(realpath "$0")")
 
@@ -561,14 +576,17 @@ while [[ $# -gt 0 ]]; do
             X265_PREFIX="$2"; shift 2 ;;
         --opus-prefix)
             OPUS_PREFIX="$2"; shift 2 ;;
+        --d3d12va)
+            d3d12va=true; shift ;;
         -h|--help)
-            echo "Usage: $0 [--src-dir DIR] [--build-dir DIR] [--prefix DIR] [--x264-prefix DIR] [--x265-prefix DIR] [--opus-prefix DIR]"
+            echo "Usage: $0 [--src-dir DIR] [--build-dir DIR] [--prefix DIR] [--x264-prefix DIR] [--x265-prefix DIR] [--opus-prefix DIR] [--d3d12va]"
             echo "  --src-dir      FFmpeg source directory  (default: \${SCRIPT_DIR}/ffmpeg)"
             echo "  --build-dir    Build output directory   (default: \${SCRIPT_DIR}/build-ffmpeg)"
             echo "  --prefix       Install prefix           (default: \${BUILD_DIR}/install)"
             echo "  --x264-prefix  x264 install prefix      (default: \${SCRIPT_DIR}/build-x264/install)"
             echo "  --x265-prefix  x265 install prefix      (default: \${SCRIPT_DIR}/build-x265/install)"
             echo "  --opus-prefix  opus install prefix      (default: \${SCRIPT_DIR}/build-opus/install)"
+            echo "  --d3d12va      Include D3D12VA hardware decoders"
             exit 0 ;;
         *)
             echo "[WARN] Unknown argument: $1"; shift ;;
@@ -657,6 +675,11 @@ export PKG_CONFIG_PATH="${{X264_PREFIX}}/lib/pkgconfig:${{X265_PREFIX}}/lib/pkgc
 mkdir -p "$BUILD_DIR"
 cd "$BUILD_DIR"
 
+d3d12va_options=({d3d12va_disabled})
+if [[ "$d3d12va" == true ]]; then
+    d3d12va_options=({d3d12va_enabled})
+fi
+
 echo "[INFO] Running configure ..."
 {cmd_line}
 
@@ -664,6 +687,13 @@ echo "[INFO] Running configure ..."
 required_components=(
 {required_lines}
 )
+if [[ "$d3d12va" == true ]]; then
+    if ! grep -Fxq "#define CONFIG_D3D12VA 1" config.h; then
+        echo "[ERROR] D3D12VA requires a MinGW-w64 toolchain with D3D12 video headers" >&2
+        exit 1
+    fi
+    required_components+=({d3d12va_symbols})
+fi
 for symbol in "${{required_components[@]}}"; do
     if ! grep -Fxq "#define $symbol 1" config_components.h; then
         echo "[ERROR] Missing required FFmpeg component: $symbol" >&2
@@ -732,6 +762,10 @@ def main():
         "--list", action="store_true",
         help="list all enabled components",
     )
+    parser.add_argument(
+        "--d3d12va", action="store_true",
+        help="include D3D12VA hardware decoders (disabled by default)",
+    )
     _here = Path(__file__).resolve().parent
     parser.add_argument(
         "--build-dir", default=str(_here / "build-ffmpeg"),
@@ -750,6 +784,10 @@ def main():
         if THIRD_PARTY_LIBS["d3d11va"]:
             print("--- D3D11VA hardware decoders ---")
             for name in D3D11VA_HWACCELS:
+                print(f"  {name}")
+        if args.d3d12va:
+            print("--- D3D12VA hardware decoders ---")
+            for name in D3D12VA_HWACCELS:
                 print(f"  {name}")
         print("--- Video encoders ---")
         for x in VIDEO_ENCODERS:   print(f"  {x}")
@@ -770,8 +808,9 @@ def main():
         return
 
     _here = Path(__file__).resolve().parent
-    configure_args = build_configure_args()
-    build_script   = generate_msys2_script(configure_args)
+    base_args = build_configure_args()
+    configure_args = base_args + d3d12va_configure_args(args.d3d12va)
+    build_script = generate_msys2_script(base_args, args.d3d12va)
 
     # Write the shell script next to build_slim.py
     script_path = _here / "build_ffmpeg.sh"
