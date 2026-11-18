@@ -183,6 +183,8 @@
 --enable-muxer=ismv
 --enable-muxer=latm
 --enable-muxer=nut
+--enable-muxer=rtp
+--enable-muxer=rtp_mpegts
 --enable-demuxer=mov
 --enable-demuxer=matroska
 --enable-demuxer=avi

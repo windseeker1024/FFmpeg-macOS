@@ -26,7 +26,7 @@ COMPONENTS = {
         + AUDIO_COMPAT_DECODERS + " " + VIDEO_COMPAT_DECODERS + " " + SUBTITLE_DECODERS
     ),
     "encoder": "aac",
-    "muxer": "mp4 mov matroska webm flv mpegts hls dash ogg wav",
+    "muxer": "mp4 mov matroska webm flv mpegts hls dash ogg wav rtp rtp_mpegts",
     "protocol": "file pipe http https httpproxy tls tcp udp rtp rtmp rtmps crypto",
     "filter": "atempo aresample",
 }
