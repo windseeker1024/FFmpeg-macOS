@@ -8,13 +8,16 @@ from pathlib import Path
 
 AUDIO_COMPAT_DECODERS = (
     "aac_latm pcm_s8 pcm_u8 pcm_s16be pcm_s24be pcm_s32be pcm_s24le pcm_s32le "
-    "pcm_f32be pcm_f64be pcm_f32le pcm_f64le pcm_alaw pcm_mulaw"
+    "pcm_f32be pcm_f64be pcm_f32le pcm_f64le pcm_alaw pcm_mulaw ape wavpack tta"
 )
 SRT_SYMBOL = "CONFIG_LIBSRT_PROTOCOL"
 
 # Configure names the MP4 text decoder "movtext"; its runtime name is "mov_text".
 COMPONENTS = {
-    "demuxer": "mov matroska avi flv mpegps mpegts hls dash rtsp rtp sdp aac mp3 flac wav aiff ogg asf srt ass webvtt",
+    "demuxer": (
+        "mov matroska avi flv mpegps mpegts hls dash rtsp rtp sdp aac mp3 flac "
+        "wav aiff caf ape wv tta ogg asf srt ass webvtt"
+    ),
     "decoder": (
         "h264 hevc mpeg2video mpeg4 vp8 vp9 av1 libdav1d mjpeg aac mp3 opus vorbis flac "
         "alac ac3 eac3 dca pcm_s16le subrip ass webvtt movtext " + AUDIO_COMPAT_DECODERS
