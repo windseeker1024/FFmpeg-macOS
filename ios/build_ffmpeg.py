@@ -36,6 +36,7 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import dav1d
 import playback_profile as profile
 
 FFMPEG_VERSION = "8.1.3"
@@ -118,6 +119,9 @@ def build_one(destination: str, work: Path, install_root: Path,
         target_flag += "-simulator"
     min_version = f"{min_flag}={MIN_IOS_VERSION}"
 
+    dav1d.build(work, build_dir / "dav1d-build", prefix, system="darwin", arch=arch,
+                cc=[clang], ar=[xcrun("--sdk", sdk, "--find", "ar")],
+                flags=[target_flag, min_version, "-isysroot", sdk_path])
     configure = [
         str(source.resolve() / "configure"),
         f"--prefix={prefix}",
@@ -134,13 +138,14 @@ def build_one(destination: str, work: Path, install_root: Path,
         # Apple framework features stay off until the device-verified
         # VideoToolbox milestone; SecureTransport (https) stays on.
         "--disable-videotoolbox", "--disable-audiotoolbox",
-        "--enable-securetransport", "--pkg-config=pkg-config", *profile.configure_flags(),
+        "--enable-securetransport", "--pkg-config=pkg-config", "--pkg-config-flags=--static",
+        *profile.configure_flags(),
         "--disable-coreimage", "--disable-opencl", "--disable-metal",
     ]
 
     if arch == "x86_64" and not shutil.which("nasm"):
         configure.append("--disable-x86asm")
-    subprocess.run(configure, cwd=build_dir, env=profile.apple_sdk_env(sdk_path, build_dir.resolve()),
+    subprocess.run(configure, cwd=build_dir, env=profile.apple_sdk_env(sdk_path, build_dir.resolve(), prefix.resolve() / "lib/pkgconfig"),
                    check=True)
     profile.verify(build_dir)
     jobs = os.cpu_count() or 4

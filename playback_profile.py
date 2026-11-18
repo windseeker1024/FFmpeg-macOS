@@ -6,17 +6,18 @@ import re
 import shutil
 from pathlib import Path
 
-# FFmpeg names the MP4/MOV demuxer "mov" and the MKV/WebM demuxer "matroska".
+# Configure names the MP4 text decoder "movtext"; its runtime name is "mov_text".
 COMPONENTS = {
     "demuxer": "mov matroska avi flv mpegps mpegts hls dash rtsp rtp sdp aac mp3 flac wav aiff ogg asf srt ass webvtt",
-    "decoder": "h264 hevc mpeg2video mpeg4 vp8 vp9 mjpeg aac mp3 opus vorbis flac alac ac3 eac3 dca pcm_s16le subrip ass webvtt",
+    "decoder": "h264 hevc mpeg2video mpeg4 vp8 vp9 av1 libdav1d mjpeg aac mp3 opus vorbis flac alac ac3 eac3 dca pcm_s16le subrip ass webvtt movtext",
+    "encoder": "aac",
     "muxer": "mp4 mov matroska webm flv mpegts hls dash ogg wav",
     "protocol": "file pipe http https tls tcp udp rtp rtmp rtmps crypto",
 }
 
 
 def configure_flags():
-    flags = ["--enable-network", "--enable-libxml2"]
+    flags = ["--enable-network", "--enable-libxml2", "--enable-libdav1d"]
     for kind, names in COMPONENTS.items():
         flags.append(f"--enable-{kind}={','.join(names.split())}")
     return flags
@@ -35,15 +36,15 @@ def verify(build_dir):
         raise SystemExit("Missing FFmpeg playback components: " + ", ".join(missing))
 
 
-def pkg_config_env(directory):
+def pkg_config_env(*directories):
     # A cross build must not pick up libraries targeting the build host.
     if not shutil.which("pkg-config"):
         raise SystemExit("Install pkg-config to configure FFmpeg playback dependencies")
-    return {**os.environ, "PKG_CONFIG_PATH": "", "PKG_CONFIG_LIBDIR": str(directory),
+    return {**os.environ, "PKG_CONFIG_PATH": "", "PKG_CONFIG_LIBDIR": os.pathsep.join(map(str, directories)),
             "PKG_CONFIG_SYSROOT_DIR": ""}
 
 
-def apple_sdk_env(sdk, build_dir):
+def apple_sdk_env(sdk, build_dir, *target_pkgconfigs):
     # Xcode ships the headers and linker stub without libxml-2.0.pc.
     include = Path(sdk) / "usr/include/libxml2"
     version_header = (include / "libxml/xmlversion.h").read_text()
@@ -54,4 +55,4 @@ def apple_sdk_env(sdk, build_dir):
         f"Name: libxml2\nDescription: Apple SDK XML parser\nVersion: {version}\n"
         f'Libs: -lxml2\nCflags: -I"{include}"\n'
     )
-    return pkg_config_env(directory)
+    return pkg_config_env(directory, *target_pkgconfigs)

@@ -23,6 +23,7 @@ import sys
 import os
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+import dav1d
 import playback_profile as profile
 
 
@@ -44,16 +45,22 @@ if __name__ == "__main__":
 
     sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"],
                                   text=True).strip()
+    clang = subprocess.check_output(["xcrun", "--sdk", "macosx", "--find", "clang"], text=True).strip()
+    ar = subprocess.check_output(["xcrun", "--sdk", "macosx", "--find", "ar"], text=True).strip()
     for arch in ("arm64", "x86_64"):
         if (ffmpeg_dir / "ffbuild/config.mak").is_file():
             subprocess.run(["make", "distclean"], cwd=ffmpeg_dir, check=True)
-        env = profile.apple_sdk_env(sdk, target_dir)
+        deps = target_dir / "deps" / arch
+        dav1d.build(target_dir, deps / "dav1d-build", deps, system="darwin", arch=arch,
+                    cc=[clang], ar=[ar],
+                    flags=["-arch", arch, "-isysroot", sdk, f"-mmacosx-version-min={args.macos_min}"])
+        env = profile.apple_sdk_env(sdk, target_dir, deps / "lib/pkgconfig")
         subprocess.run([
             "./configure", "--enable-cross-compile",
             f"--prefix={target_dir / ('install_' + arch)}",
             "--enable-shared", "--disable-static", f"--arch={arch}",
             f"--cc=clang -arch {arch} -mmacosx-version-min={args.macos_min}",
-            f"--sysroot={sdk}", "--pkg-config=pkg-config", "--disable-x86asm",
+            f"--sysroot={sdk}", "--pkg-config=pkg-config", "--pkg-config-flags=--static", "--disable-x86asm",
             "--disable-doc", "--disable-debug", "--disable-ffplay", "--disable-devices",
             "--disable-xlib", "--disable-libxcb", "--enable-videotoolbox",
             "--enable-audiotoolbox", "--enable-securetransport", *profile.configure_flags(),

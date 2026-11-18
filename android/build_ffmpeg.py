@@ -32,6 +32,7 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import dav1d
 import playback_profile as profile
 
 FFMPEG_VERSION = "8.1.3"
@@ -112,6 +113,8 @@ def build_one(abi: str, work: Path, install_root: Path, ndk: Path,
          f"-DANDROID_ABI={abi}", f"-DANDROID_PLATFORM=android-{ANDROID_API}",
          f"-DARCHIVE_CACHE={work.resolve()}/downloads", f"-DCMAKE_INSTALL_PREFIX={deps}"])
     run(["cmake", "--build", str(deps_build), "--parallel", str(jobs)])
+    dav1d.build(work, build_dir / "dav1d-build", deps, system="android", arch=arch,
+                cc=[str(cc)], ar=[str(bin_dir / "llvm-ar")], flags=[])
     configure = [
         str(source.resolve() / "configure"),
         f"--prefix={prefix}",

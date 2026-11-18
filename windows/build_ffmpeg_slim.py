@@ -37,7 +37,8 @@ VIDEO_DECODERS = [
     "hevc",          # HEVC / H.265
     "vp8",           # VP8 (WebM)
     "vp9",           # VP9 (WebM/YouTube)
-    "av1",           # AV1
+    "av1",           # AV1 hardware acceleration
+    "libdav1d",      # AV1 software decoding
     "mpeg4",         # MPEG-4 Part 2 (DivX/Xvid)
     "mpeg2video",    # MPEG-2 Video (DVD/broadcast)
     "mpeg1video",    # MPEG-1 Video
@@ -402,6 +403,7 @@ THIRD_PARTY_LIBS = {
     "libfreetype":     False,  # Required for drawtext filter
     "libfontconfig":   False,
     # Network / TLS
+    "libdav1d":        True,   # AV1 software decoding
     "libxml2":         True,   # DASH manifest parsing
     "schannel":        True,   # Native TLS for HTTPS and RTMPS
     "openssl":         False,  # HTTPS (use schannel on Windows instead)
@@ -418,7 +420,7 @@ THIRD_PARTY_LIBS = {
 for components, category in [(DEMUXERS, "demuxer"), (PROTOCOLS, "protocol"),
                              (MUXERS, "muxer")]:
     components.extend(name for name in profile.COMPONENTS[category].split() if name not in components)
-SUBTITLE_DECODERS = ["ass", "subrip", "webvtt"]
+SUBTITLE_DECODERS = ["ass", "subrip", "webvtt", "movtext"]
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Build configuration
@@ -581,6 +583,7 @@ done
 #   pacman -S --needed mingw-w64-x86_64-gcc mingw-w64-x86_64-nasm mingw-w64-x86_64-make
 #   pacman -S --needed mingw-w64-x86_64-pkg-config
 # Third-party libraries used by this build:
+#   pacman -S --needed mingw-w64-x86_64-dav1d       # AV1 software decoder
 #   pacman -S --needed mingw-w64-x86_64-libxml2     # DASH
 #   pacman -S --needed mingw-w64-x86_64-lame        # libmp3lame  (--enable-libmp3lame)
 #   pacman -S --needed mingw-w64-x86_64-libvpx      # libvpx      (--enable-libvpx)
@@ -675,6 +678,19 @@ make -j$(nproc)
 echo ""
 echo "[INFO] Installing ..."
 make install
+
+# Stage the DLL imported by avcodec when using a shared MSYS2 dav1d.
+for codec_dll in "$PREFIX"/bin/avcodec-*.dll; do
+    [[ -f "$codec_dll" ]] || continue
+    imports=$(objdump -p "$codec_dll")
+    dav1d_dll=$(awk '/DLL Name: libdav1d-/ {{ print $3 }}' <<< "$imports")
+    if [[ -n "$dav1d_dll" ]]; then
+        dav1d_prefix=$(pkg-config --variable=prefix dav1d)
+        if [[ ! "$dav1d_prefix/bin/$dav1d_dll" -ef "$PREFIX/bin/$dav1d_dll" ]]; then
+            cp "$dav1d_prefix/bin/$dav1d_dll" "$PREFIX/bin/"
+        fi
+    fi
+done
 
 echo ""
 echo "===== Build successful ====="

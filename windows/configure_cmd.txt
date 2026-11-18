@@ -26,6 +26,7 @@
 --enable-libopus
 --enable-libmp3lame
 --enable-libvorbis
+--enable-libdav1d
 --enable-libxml2
 --enable-schannel
 --enable-nvenc
@@ -38,6 +39,7 @@
 --enable-decoder=vp8
 --enable-decoder=vp9
 --enable-decoder=av1
+--enable-decoder=libdav1d
 --enable-decoder=mpeg4
 --enable-decoder=mpeg2video
 --enable-decoder=mpeg1video
@@ -118,6 +120,7 @@
 --enable-decoder=ass
 --enable-decoder=subrip
 --enable-decoder=webvtt
+--enable-decoder=movtext
 --enable-encoder=aac
 --enable-encoder=libmp3lame
 --enable-encoder=libopus

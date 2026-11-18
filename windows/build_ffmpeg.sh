@@ -49,6 +49,7 @@ done
 #   pacman -S --needed mingw-w64-x86_64-gcc mingw-w64-x86_64-nasm mingw-w64-x86_64-make
 #   pacman -S --needed mingw-w64-x86_64-pkg-config
 # Third-party libraries used by this build:
+#   pacman -S --needed mingw-w64-x86_64-dav1d       # AV1 software decoder
 #   pacman -S --needed mingw-w64-x86_64-libxml2     # DASH
 #   pacman -S --needed mingw-w64-x86_64-lame        # libmp3lame  (--enable-libmp3lame)
 #   pacman -S --needed mingw-w64-x86_64-libvpx      # libvpx      (--enable-libvpx)
@@ -151,6 +152,7 @@ echo "[INFO] Running configure ..."
   --enable-libopus \
   --enable-libmp3lame \
   --enable-libvorbis \
+  --enable-libdav1d \
   --enable-libxml2 \
   --enable-schannel \
   --enable-nvenc \
@@ -163,6 +165,7 @@ echo "[INFO] Running configure ..."
   --enable-decoder=vp8 \
   --enable-decoder=vp9 \
   --enable-decoder=av1 \
+  --enable-decoder=libdav1d \
   --enable-decoder=mpeg4 \
   --enable-decoder=mpeg2video \
   --enable-decoder=mpeg1video \
@@ -243,6 +246,7 @@ echo "[INFO] Running configure ..."
   --enable-decoder=ass \
   --enable-decoder=subrip \
   --enable-decoder=webvtt \
+  --enable-decoder=movtext \
   --enable-encoder=aac \
   --enable-encoder=libmp3lame \
   --enable-encoder=libopus \
@@ -490,11 +494,12 @@ required_components=(
     CONFIG_MP3_DEMUXER CONFIG_FLAC_DEMUXER CONFIG_WAV_DEMUXER CONFIG_AIFF_DEMUXER
     CONFIG_OGG_DEMUXER CONFIG_ASF_DEMUXER CONFIG_SRT_DEMUXER CONFIG_ASS_DEMUXER
     CONFIG_WEBVTT_DEMUXER CONFIG_H264_DECODER CONFIG_HEVC_DECODER CONFIG_MPEG2VIDEO_DECODER
-    CONFIG_MPEG4_DECODER CONFIG_VP8_DECODER CONFIG_VP9_DECODER CONFIG_MJPEG_DECODER
-    CONFIG_AAC_DECODER CONFIG_MP3_DECODER CONFIG_OPUS_DECODER CONFIG_VORBIS_DECODER
-    CONFIG_FLAC_DECODER CONFIG_ALAC_DECODER CONFIG_AC3_DECODER CONFIG_EAC3_DECODER
-    CONFIG_DCA_DECODER CONFIG_PCM_S16LE_DECODER CONFIG_SUBRIP_DECODER CONFIG_ASS_DECODER
-    CONFIG_WEBVTT_DECODER CONFIG_MP4_MUXER CONFIG_MOV_MUXER CONFIG_MATROSKA_MUXER
+    CONFIG_MPEG4_DECODER CONFIG_VP8_DECODER CONFIG_VP9_DECODER CONFIG_AV1_DECODER
+    CONFIG_LIBDAV1D_DECODER CONFIG_MJPEG_DECODER CONFIG_AAC_DECODER CONFIG_MP3_DECODER
+    CONFIG_OPUS_DECODER CONFIG_VORBIS_DECODER CONFIG_FLAC_DECODER CONFIG_ALAC_DECODER
+    CONFIG_AC3_DECODER CONFIG_EAC3_DECODER CONFIG_DCA_DECODER CONFIG_PCM_S16LE_DECODER
+    CONFIG_SUBRIP_DECODER CONFIG_ASS_DECODER CONFIG_WEBVTT_DECODER CONFIG_MOVTEXT_DECODER
+    CONFIG_AAC_ENCODER CONFIG_MP4_MUXER CONFIG_MOV_MUXER CONFIG_MATROSKA_MUXER
     CONFIG_WEBM_MUXER CONFIG_FLV_MUXER CONFIG_MPEGTS_MUXER CONFIG_HLS_MUXER
     CONFIG_DASH_MUXER CONFIG_OGG_MUXER CONFIG_WAV_MUXER CONFIG_FILE_PROTOCOL
     CONFIG_PIPE_PROTOCOL CONFIG_HTTP_PROTOCOL CONFIG_HTTPS_PROTOCOL CONFIG_TLS_PROTOCOL
@@ -518,6 +523,19 @@ make -j$(nproc)
 echo ""
 echo "[INFO] Installing ..."
 make install
+
+# Stage the DLL imported by avcodec when using a shared MSYS2 dav1d.
+for codec_dll in "$PREFIX"/bin/avcodec-*.dll; do
+    [[ -f "$codec_dll" ]] || continue
+    imports=$(objdump -p "$codec_dll")
+    dav1d_dll=$(awk '/DLL Name: libdav1d-/ { print $3 }' <<< "$imports")
+    if [[ -n "$dav1d_dll" ]]; then
+        dav1d_prefix=$(pkg-config --variable=prefix dav1d)
+        if [[ ! "$dav1d_prefix/bin/$dav1d_dll" -ef "$PREFIX/bin/$dav1d_dll" ]]; then
+            cp "$dav1d_prefix/bin/$dav1d_dll" "$PREFIX/bin/"
+        fi
+    fi
+done
 
 echo ""
 echo "===== Build successful ====="
