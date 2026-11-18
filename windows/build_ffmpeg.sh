@@ -2,6 +2,7 @@
 set -e
 
 d3d12va=false
+srt=false
 
 # -- locate script directory (follows symlinks) --
 SCRIPT_DIR=$(dirname "$(realpath "$0")")
@@ -31,8 +32,10 @@ while [[ $# -gt 0 ]]; do
             OPUS_PREFIX="$2"; shift 2 ;;
         --d3d12va)
             d3d12va=true; shift ;;
+        --srt)
+            srt=true; shift ;;
         -h|--help)
-            echo "Usage: $0 [--src-dir DIR] [--build-dir DIR] [--prefix DIR] [--x264-prefix DIR] [--x265-prefix DIR] [--opus-prefix DIR] [--d3d12va]"
+            echo "Usage: $0 [--src-dir DIR] [--build-dir DIR] [--prefix DIR] [--x264-prefix DIR] [--x265-prefix DIR] [--opus-prefix DIR] [--d3d12va] [--srt]"
             echo "  --src-dir      FFmpeg source directory  (default: \${SCRIPT_DIR}/ffmpeg)"
             echo "  --build-dir    Build output directory   (default: \${SCRIPT_DIR}/build-ffmpeg)"
             echo "  --prefix       Install prefix           (default: \${BUILD_DIR}/install)"
@@ -40,6 +43,7 @@ while [[ $# -gt 0 ]]; do
             echo "  --x265-prefix  x265 install prefix      (default: \${SCRIPT_DIR}/build-x265/install)"
             echo "  --opus-prefix  opus install prefix      (default: \${SCRIPT_DIR}/build-opus/install)"
             echo "  --d3d12va      Include D3D12VA hardware decoders"
+            echo "  --srt          Include SRT (requires mingw-w64-x86_64-srt)"
             exit 0 ;;
         *)
             echo "[WARN] Unknown argument: $1"; shift ;;
@@ -131,6 +135,10 @@ cd "$BUILD_DIR"
 d3d12va_options=(--disable-d3d12va)
 if [[ "$d3d12va" == true ]]; then
     d3d12va_options=(--enable-d3d12va --enable-hwaccel=h264_d3d12va --enable-hwaccel=hevc_d3d12va --enable-hwaccel=vp9_d3d12va --enable-hwaccel=av1_d3d12va --enable-hwaccel=mpeg2_d3d12va --enable-hwaccel=vc1_d3d12va --enable-hwaccel=wmv3_d3d12va)
+fi
+srt_options=(--disable-libsrt)
+if [[ "$srt" == true ]]; then
+    srt_options=(--enable-libsrt --enable-protocol=libsrt)
 fi
 
 echo "[INFO] Running configure ..."
@@ -504,7 +512,8 @@ echo "[INFO] Running configure ..."
   --enable-filter=atempo \
   --enable-filter=asetrate \
   --enable-filter=rubberband \
-  "${d3d12va_options[@]}"
+  "${d3d12va_options[@]}" \
+  "${srt_options[@]}"
 
 # Configure can silently drop requested components if a dependency is absent.
 required_components=(
@@ -540,6 +549,9 @@ if [[ "$d3d12va" == true ]]; then
     fi
     required_components+=(CONFIG_H264_D3D12VA_HWACCEL CONFIG_HEVC_D3D12VA_HWACCEL CONFIG_VP9_D3D12VA_HWACCEL CONFIG_AV1_D3D12VA_HWACCEL CONFIG_MPEG2_D3D12VA_HWACCEL CONFIG_VC1_D3D12VA_HWACCEL CONFIG_WMV3_D3D12VA_HWACCEL)
 fi
+if [[ "$srt" == true ]]; then
+    required_components+=(CONFIG_LIBSRT_PROTOCOL)
+fi
 for symbol in "${required_components[@]}"; do
     if ! grep -Fxq "#define $symbol 1" config_components.h; then
         echo "[ERROR] Missing required FFmpeg component: $symbol" >&2
@@ -555,17 +567,36 @@ echo ""
 echo "[INFO] Installing ..."
 make install
 
-# Stage the DLL imported by avcodec when using a shared MSYS2 dav1d.
-for codec_dll in "$PREFIX"/bin/avcodec-*.dll; do
-    [[ -f "$codec_dll" ]] || continue
-    imports=$(objdump -p "$codec_dll")
-    dav1d_dll=$(awk '/DLL Name: libdav1d-/ { print $3 }' <<< "$imports")
-    if [[ -n "$dav1d_dll" ]]; then
-        dav1d_prefix=$(pkg-config --variable=prefix dav1d)
-        if [[ ! "$dav1d_prefix/bin/$dav1d_dll" -ef "$PREFIX/bin/$dav1d_dll" ]]; then
-            cp "$dav1d_prefix/bin/$dav1d_dll" "$PREFIX/bin/"
-        fi
-    fi
+# Stage third-party DLLs and their imports for a relocatable install.
+dav1d_prefix=$(pkg-config --variable=prefix dav1d)
+dll_dirs=("$dav1d_prefix/bin" "$X264_PREFIX/bin" "$X265_PREFIX/bin" "$OPUS_PREFIX/bin")
+if [[ "$srt" == true ]]; then
+    srt_prefix=$(pkg-config --variable=prefix srt)
+    dll_dirs+=("$srt_prefix/bin")
+fi
+dll_dirs+=("/mingw64/bin")
+runtime=("$PREFIX"/bin/*.dll "$PREFIX"/bin/*.exe)
+for ((index = 0; index < ${#runtime[@]}; index++)); do
+    binary="${runtime[index]}"
+    [[ -f "$binary" ]] || continue
+    imports=$(objdump -p "$binary")
+    while read -r dll; do
+        [[ -f "$PREFIX/bin/$dll" ]] && continue
+        for directory in "${dll_dirs[@]}"; do
+            if [[ -f "$directory/$dll" ]]; then
+                cp "$directory/$dll" "$PREFIX/bin/"
+                runtime+=("$PREFIX/bin/$dll")
+                break
+            fi
+        done
+        case "$dll" in
+            libdav1d*.dll|libsrt*.dll)
+                if [[ ! -f "$PREFIX/bin/$dll" ]]; then
+                    echo "[ERROR] Missing runtime dependency $dll" >&2
+                    exit 1
+                fi ;;
+        esac
+    done < <(awk '/DLL Name:/ { print $3 }' <<< "$imports")
 done
 
 echo ""

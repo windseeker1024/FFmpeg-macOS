@@ -527,12 +527,14 @@ def d3d12va_configure_args(enabled: bool) -> list[str]:
     return ["--enable-d3d12va", *(f"--enable-hwaccel={name}" for name in D3D12VA_HWACCELS)]
 
 
-def generate_msys2_script(configure_args: list[str], enable_d3d12va: bool = False) -> str:
+def generate_msys2_script(
+    configure_args: list[str], enable_d3d12va: bool = False, enable_srt: bool = False,
+) -> str:
     """Generate the MSYS2 shell script with runtime build options."""
     # Replace "./configure" with "$SRC_DIR/configure"
     conf_args = list(configure_args)
     conf_args[0] = '"$SRC_DIR/configure"'
-    conf_args.append('"${d3d12va_options[@]}"')
+    conf_args.extend(('"${d3d12va_options[@]}"', '"${srt_options[@]}"'))
     cmd_line = " \\\n  ".join(conf_args)
 
     symbols = profile.required_symbols()
@@ -546,10 +548,13 @@ def generate_msys2_script(configure_args: list[str], enable_d3d12va: bool = Fals
     d3d12va_symbols = " ".join(f"CONFIG_{name.upper()}_HWACCEL" for name in D3D12VA_HWACCELS)
     d3d12va_enabled = " ".join(d3d12va_configure_args(True))
     d3d12va_disabled = " ".join(d3d12va_configure_args(False))
+    srt_enabled = " ".join(profile.srt_flags(True))
+    srt_disabled = " ".join(profile.srt_flags(False))
     script = f"""#!/bin/bash
 set -e
 
 d3d12va={str(enable_d3d12va).lower()}
+srt={str(enable_srt).lower()}
 """ + r"""
 # -- locate script directory (follows symlinks) --
 SCRIPT_DIR=$(dirname "$(realpath "$0")")
@@ -579,8 +584,10 @@ while [[ $# -gt 0 ]]; do
             OPUS_PREFIX="$2"; shift 2 ;;
         --d3d12va)
             d3d12va=true; shift ;;
+        --srt)
+            srt=true; shift ;;
         -h|--help)
-            echo "Usage: $0 [--src-dir DIR] [--build-dir DIR] [--prefix DIR] [--x264-prefix DIR] [--x265-prefix DIR] [--opus-prefix DIR] [--d3d12va]"
+            echo "Usage: $0 [--src-dir DIR] [--build-dir DIR] [--prefix DIR] [--x264-prefix DIR] [--x265-prefix DIR] [--opus-prefix DIR] [--d3d12va] [--srt]"
             echo "  --src-dir      FFmpeg source directory  (default: \${SCRIPT_DIR}/ffmpeg)"
             echo "  --build-dir    Build output directory   (default: \${SCRIPT_DIR}/build-ffmpeg)"
             echo "  --prefix       Install prefix           (default: \${BUILD_DIR}/install)"
@@ -588,6 +595,7 @@ while [[ $# -gt 0 ]]; do
             echo "  --x265-prefix  x265 install prefix      (default: \${SCRIPT_DIR}/build-x265/install)"
             echo "  --opus-prefix  opus install prefix      (default: \${SCRIPT_DIR}/build-opus/install)"
             echo "  --d3d12va      Include D3D12VA hardware decoders"
+            echo "  --srt          Include SRT (requires mingw-w64-x86_64-srt)"
             exit 0 ;;
         *)
             echo "[WARN] Unknown argument: $1"; shift ;;
@@ -680,6 +688,10 @@ d3d12va_options=({d3d12va_disabled})
 if [[ "$d3d12va" == true ]]; then
     d3d12va_options=({d3d12va_enabled})
 fi
+srt_options=({srt_disabled})
+if [[ "$srt" == true ]]; then
+    srt_options=({srt_enabled})
+fi
 
 echo "[INFO] Running configure ..."
 {cmd_line}
@@ -694,6 +706,9 @@ if [[ "$d3d12va" == true ]]; then
         exit 1
     fi
     required_components+=({d3d12va_symbols})
+fi
+if [[ "$srt" == true ]]; then
+    required_components+=({profile.SRT_SYMBOL})
 fi
 for symbol in "${{required_components[@]}}"; do
     if ! grep -Fxq "#define $symbol 1" config_components.h; then
@@ -710,17 +725,36 @@ echo ""
 echo "[INFO] Installing ..."
 make install
 
-# Stage the DLL imported by avcodec when using a shared MSYS2 dav1d.
-for codec_dll in "$PREFIX"/bin/avcodec-*.dll; do
-    [[ -f "$codec_dll" ]] || continue
-    imports=$(objdump -p "$codec_dll")
-    dav1d_dll=$(awk '/DLL Name: libdav1d-/ {{ print $3 }}' <<< "$imports")
-    if [[ -n "$dav1d_dll" ]]; then
-        dav1d_prefix=$(pkg-config --variable=prefix dav1d)
-        if [[ ! "$dav1d_prefix/bin/$dav1d_dll" -ef "$PREFIX/bin/$dav1d_dll" ]]; then
-            cp "$dav1d_prefix/bin/$dav1d_dll" "$PREFIX/bin/"
-        fi
-    fi
+# Stage third-party DLLs and their imports for a relocatable install.
+dav1d_prefix=$(pkg-config --variable=prefix dav1d)
+dll_dirs=("$dav1d_prefix/bin" "$X264_PREFIX/bin" "$X265_PREFIX/bin" "$OPUS_PREFIX/bin")
+if [[ "$srt" == true ]]; then
+    srt_prefix=$(pkg-config --variable=prefix srt)
+    dll_dirs+=("$srt_prefix/bin")
+fi
+dll_dirs+=("/mingw64/bin")
+runtime=("$PREFIX"/bin/*.dll "$PREFIX"/bin/*.exe)
+for ((index = 0; index < ${{#runtime[@]}}; index++)); do
+    binary="${{runtime[index]}}"
+    [[ -f "$binary" ]] || continue
+    imports=$(objdump -p "$binary")
+    while read -r dll; do
+        [[ -f "$PREFIX/bin/$dll" ]] && continue
+        for directory in "${{dll_dirs[@]}}"; do
+            if [[ -f "$directory/$dll" ]]; then
+                cp "$directory/$dll" "$PREFIX/bin/"
+                runtime+=("$PREFIX/bin/$dll")
+                break
+            fi
+        done
+        case "$dll" in
+            libdav1d*.dll|libsrt*.dll)
+                if [[ ! -f "$PREFIX/bin/$dll" ]]; then
+                    echo "[ERROR] Missing runtime dependency $dll" >&2
+                    exit 1
+                fi ;;
+        esac
+    done < <(awk '/DLL Name:/ {{ print $3 }}' <<< "$imports")
 done
 
 echo ""
@@ -767,6 +801,7 @@ def main():
         "--d3d12va", action="store_true",
         help="include D3D12VA hardware decoders (disabled by default)",
     )
+    parser.add_argument("--srt", action="store_true", help="include the SRT transport protocol")
     _here = Path(__file__).resolve().parent
     parser.add_argument(
         "--build-dir", default=str(_here / "build-ffmpeg"),
@@ -802,6 +837,8 @@ def main():
         for x in DEMUXERS:         print(f"  {x}")
         print("--- Protocols ---")
         for x in PROTOCOLS:        print(f"  {x}")
+        if args.srt:
+            print("  srt")
         print("--- Video filters ---")
         for x in VIDEO_FILTERS:    print(f"  {x}")
         print("--- Audio filters ---")
@@ -810,8 +847,8 @@ def main():
 
     _here = Path(__file__).resolve().parent
     base_args = build_configure_args()
-    configure_args = base_args + d3d12va_configure_args(args.d3d12va)
-    build_script = generate_msys2_script(base_args, args.d3d12va)
+    configure_args = base_args + d3d12va_configure_args(args.d3d12va) + profile.srt_flags(args.srt)
+    build_script = generate_msys2_script(base_args, args.d3d12va, args.srt)
 
     # Write the shell script next to build_slim.py
     script_path = _here / "build_ffmpeg.sh"

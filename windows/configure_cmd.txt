@@ -369,3 +369,4 @@
 --enable-filter=asetrate
 --enable-filter=rubberband
 --disable-d3d12va
+--disable-libsrt

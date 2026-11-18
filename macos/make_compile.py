@@ -27,6 +27,27 @@ import dav1d
 import playback_profile as profile
 
 
+def srt_pkgconfigs(root: pathlib.Path, arch: str) -> pathlib.Path:
+    libdir = root / arch / "lib"
+    archive = libdir / "libsrt.a"
+    pc = libdir / "pkgconfig/srt.pc"
+    if not archive.is_file() or not pc.is_file():
+        raise SystemExit(f"SRT requires {archive} and {pc}")
+    subprocess.run(["lipo", "-verify_arch", arch, str(archive)], check=True)
+    return pc.parent
+
+
+def verify_srt_linkage(prefix: pathlib.Path) -> None:
+    for library in (prefix / "lib").glob("libavformat.*.dylib"):
+        if library.is_symlink():
+            continue
+        linked = subprocess.check_output(["otool", "-L", str(library)], text=True)
+        for line in linked.splitlines()[2:]:
+            name = line.split(" (compatibility version", 1)[0].strip()
+            if name and not name.startswith(("/usr/lib/", "/System/Library/", str(prefix) + "/")):
+                raise SystemExit(f"SRT requires static third-party dependencies, but {library.name} links {name}")
+
+
 if __name__ == "__main__":
     parser = ArgumentParser(description="Configure & Make & Install FFmpeg.")
     parser.add_argument("--ffmpeg_dir", type=str, default=os.getcwd(), help='indicate FFmpeg dir.')
@@ -34,6 +55,8 @@ if __name__ == "__main__":
     parser.add_argument("--macos-min", type=str, default="12.0",
                         help='minimum supported macOS version (default: 12.0); '
                              'passed as -mmacosx-version-min and MACOSX_DEPLOYMENT_TARGET.')
+    parser.add_argument("--srt-root", type=pathlib.Path,
+                        help="enable SRT using static libraries and pkg-config files under <root>/<arch>/lib")
     args = parser.parse_args()
     ffmpeg_dir = pathlib.Path(args.ffmpeg_dir).absolute()
     target_dir = pathlib.Path(args.target_dir).absolute()
@@ -47,6 +70,11 @@ if __name__ == "__main__":
                                   text=True).strip()
     clang = subprocess.check_output(["xcrun", "--sdk", "macosx", "--find", "clang"], text=True).strip()
     ar = subprocess.check_output(["xcrun", "--sdk", "macosx", "--find", "ar"], text=True).strip()
+    srt = args.srt_root is not None
+    srt_configs = {
+        arch: srt_pkgconfigs(args.srt_root.expanduser().resolve(), arch)
+        for arch in ("arm64", "x86_64")
+    } if srt else {}
     for arch in ("arm64", "x86_64"):
         if (ffmpeg_dir / "ffbuild/config.mak").is_file():
             subprocess.run(["make", "distclean"], cwd=ffmpeg_dir, check=True)
@@ -54,17 +82,25 @@ if __name__ == "__main__":
         dav1d.build(target_dir, deps / "dav1d-build", deps, system="darwin", arch=arch,
                     cc=[clang], ar=[ar],
                     flags=["-arch", arch, "-isysroot", sdk, f"-mmacosx-version-min={args.macos_min}"])
-        env = profile.apple_sdk_env(sdk, target_dir, deps / "lib/pkgconfig")
+        pkgconfigs = [deps / "lib/pkgconfig"]
+        if srt:
+            pkgconfigs.append(srt_configs[arch])
+        env = profile.apple_sdk_env(sdk, target_dir, *pkgconfigs)
+        prefix = target_dir / ("install_" + arch)
         subprocess.run([
             "./configure", "--enable-cross-compile",
-            f"--prefix={target_dir / ('install_' + arch)}",
+            f"--prefix={prefix}",
             "--enable-shared", "--disable-static", f"--arch={arch}",
             f"--cc=clang -arch {arch} -mmacosx-version-min={args.macos_min}",
             f"--sysroot={sdk}", "--pkg-config=pkg-config", "--pkg-config-flags=--static", "--disable-x86asm",
             "--disable-doc", "--disable-debug", "--disable-ffplay", "--disable-devices",
             "--disable-xlib", "--disable-libxcb", "--enable-videotoolbox",
             "--enable-audiotoolbox", "--enable-securetransport", *profile.configure_flags(),
+            *profile.srt_flags(srt),
         ], cwd=ffmpeg_dir, env=env, check=True)
-        profile.verify(ffmpeg_dir)
+        profile.verify(ffmpeg_dir, required=(profile.SRT_SYMBOL,) if srt else (),
+                       disabled=() if srt else (profile.SRT_SYMBOL,))
         subprocess.run(["make", f"-j{cpu_count()}"], cwd=ffmpeg_dir, env=env, check=True)
         subprocess.run(["make", "install"], cwd=ffmpeg_dir, env=env, check=True)
+        if srt:
+            verify_srt_linkage(prefix)
