@@ -24,7 +24,7 @@ COMPONENTS = {
     ),
     "encoder": "aac",
     "muxer": "mp4 mov matroska webm flv mpegts hls dash ogg wav",
-    "protocol": "file pipe http https tls tcp udp rtp rtmp rtmps crypto",
+    "protocol": "file pipe http https httpproxy tls tcp udp rtp rtmp rtmps crypto",
     "filter": "atempo aresample",
 }
 

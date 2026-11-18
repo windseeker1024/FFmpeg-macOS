@@ -244,6 +244,7 @@
 --enable-protocol=ftp
 --enable-protocol=concat
 --enable-protocol=subfile
+--enable-protocol=httpproxy
 --enable-protocol=tls
 --enable-parser=h264
 --enable-parser=hevc
