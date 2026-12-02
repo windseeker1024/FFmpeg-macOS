@@ -81,9 +81,11 @@ def optional_transport_flags(selected):
 
 
 def prepare_source(source, transports):
+    patches = Path(__file__).resolve().parent / "patches"
+    source = str(Path(source).resolve())
+    subprocess.run(["bash", str(patches / "apply-dash-parser-patch.sh"), source], check=True)
     if "rtmp-tunnel" in transports:
-        patcher = Path(__file__).resolve().parent / "patches/apply-rtmpts-patch.sh"
-        subprocess.run(["bash", str(patcher), str(Path(source).resolve())], check=True)
+        subprocess.run(["bash", str(patches / "apply-rtmpts-patch.sh"), source], check=True)
 
 
 def transport_symbols(name):

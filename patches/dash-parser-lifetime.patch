@@ -1,0 +1,9 @@
+--- a/libavformat/dashdec.c
++++ b/libavformat/dashdec.c
+@@ -1399,6 +1399,5 @@ static int parse_manifest(AVFormatContext *s, const char *url, AVIOContext *in)
+ cleanup:
+         /*free the document */
+         xmlFreeDoc(doc);
+-        xmlCleanupParser();
+         xmlFreeNode(mpd_baseurl_node);
+     }

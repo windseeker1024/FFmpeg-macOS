@@ -374,6 +374,7 @@ else
     transport_options+=(--disable-protocol=librist --disable-librist)
     transport_disabled+=(CONFIG_LIBRIST_PROTOCOL)
 fi
+bash "$SCRIPT_DIR/../patches/apply-dash-parser-patch.sh" "$SRC_DIR"
 if [[ "$transport_rtmp_tunnel" == 1 ]]; then
     bash "$SCRIPT_DIR/../patches/apply-rtmpts-patch.sh" "$SRC_DIR"
 fi
