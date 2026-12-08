@@ -1,0 +1,10 @@
+--- a/libavformat/dashdec.c
++++ b/libavformat/dashdec.c
+@@ -2431,3 +2431,6 @@
+     }
+-    while (!ff_check_interrupt(c->interrupt_callback) && !ret) {
++    while (!ret) {
++        if (ff_check_interrupt(c->interrupt_callback))
++            return AVERROR_EXIT;
++
+         ret = av_read_frame(cur->ctx, pkt);
