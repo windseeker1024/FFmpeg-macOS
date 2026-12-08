@@ -8,7 +8,7 @@
 # directory in its LC_RPATH (or in DYLD_FALLBACK_LIBRARY_PATH). Consumers
 # that link without any rpath — e.g. Rust test binaries built by
 # ffmpeg-sys-next — then fail at load time with
-#   dyld: Library not loaded: @rpath/libavutil.60.dylib
+#   dyld: Library not loaded: @rpath/libavutil.61.dylib
 # Absolute install names are embedded verbatim into whatever links against
 # the tree, so no rpath is needed anywhere. Use this on build machines whose
 # previous FFmpeg install used absolute names (that is the ffmpeg default).
@@ -46,7 +46,7 @@ for lib in "$LIBDIR"/lib*.dylib; do
     fi
     full_name="$(basename "$lib")"
 
-    # The install id uses the SONAME path (libavcodec.62.dylib), matching what
+    # The install id uses the SONAME path (libavcodec.63.dylib), matching what
     # ffmpeg's own `make install` records.
     soname="$(echo "$full_name" | sed -E 's/^(lib[A-Za-z_]+)\.([0-9]+)\..*\.dylib$/\1.\2.dylib/')"
     want_id="$LIBDIR/$soname"

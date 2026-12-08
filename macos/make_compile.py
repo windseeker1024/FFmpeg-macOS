@@ -5,7 +5,7 @@ Full pipeline example (build a universal ~/ffmpeg; macOS floor defaults to 12.0)
 
     # 1. Two-pass compile (arm64 -> x86_64); omit --macos-min for the 12.0
     #    default, or pass e.g. 13.0 to raise the floor.
-    python3 make_compile.py --ffmpeg_dir ffmpeg-8.1.3 --target_dir ffmpeg-build --macos-min 13.0
+    python3 make_compile.py --ffmpeg_dir ffmpeg-9.1 --target_dir ffmpeg-build --macos-min 13.0
 
     # 2. Merge into universal binaries with lipo.
     python3 make_universal.py --dir ffmpeg-build

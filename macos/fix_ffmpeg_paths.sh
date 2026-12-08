@@ -39,7 +39,7 @@ echo ""
 
 # Fix every real library file (symlink aliases resolve to the same file and
 # are skipped). The install id is set to the major-version soname
-# (libavcodec.62.28.103.dylib -> libavcodec.62.dylib) so it matches the
+# (libavcodec.63.24.100.dylib -> libavcodec.63.dylib) so it matches the
 # name dependents record at link time.
 for lib in *.dylib; do
     if [ ! -f "$lib" ] || [ -L "$lib" ]; then

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Cross-compile version-matched shared FFmpeg for the Android frontends.
 
-The workspace pins ffmpeg-next 8.1.x (libavcodec 62), so Android shared
-libraries are built from the FFmpeg 8.1 release branch with the NDK clang
+The workspace pins ffmpeg-next 9.1 (libavcodec 63), so Android shared
+libraries are built from the FFmpeg 9.1 release branch with the NDK clang
 toolchain (API 31 to match the app's minSdk).
 
 Layout written for consumers that stage per-ABI trees (the mediaplayer
@@ -35,7 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import dav1d
 import playback_profile as profile
 
-FFMPEG_VERSION = "8.1.3"
+FFMPEG_VERSION = "9.1"
 FFMPEG_URL = (
     "https://github.com/FFmpeg/FFmpeg/archive/refs/tags/"
     f"n{FFMPEG_VERSION}.tar.gz"

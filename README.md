@@ -1,9 +1,9 @@
 # FFmpeg-macOS
 
-Cross-platform FFmpeg 8.1.x build toolchain, organized per target. Despite
+Cross-platform FFmpeg 9.1 build toolchain, organized per target. Despite
 the historical name this repo now builds version-matched FFmpeg packages for
 every platform the mediaplayer workspace needs (the workspace pins
-`ffmpeg-next` 8.1 / libavcodec 62, so Homebrew's current major does not work
+`ffmpeg-next` 9.1 / libavcodec 63, so Homebrew's current major does not work
 there).
 
 ```
@@ -16,13 +16,13 @@ windows/   shared build with x264/x265/opus extras
 ## macOS (host player package)
 
 ```bash
-git clone https://github.com/FFmpeg/FFmpeg.git ffmpeg-8.1.3
-(cd ffmpeg-8.1.3 && git checkout n8.1.3)
+git clone https://github.com/FFmpeg/FFmpeg.git ffmpeg-9.1
+(cd ffmpeg-9.1 && git checkout n9.1)
 
-python3 macos/make_compile.py --ffmpeg_dir ffmpeg-8.1.3 --target_dir ffmpeg-build
+python3 macos/make_compile.py --ffmpeg_dir ffmpeg-9.1 --target_dir ffmpeg-build
 python3 macos/make_universal.py  --dir ffmpeg-build
 bash    macos/install_to_prefix.sh            # deploys to ~/ffmpeg (backs up)
-python3 macos/package.py --dir ffmpeg-build --tag n8.1.3   # zip artifact
+python3 macos/package.py --dir ffmpeg-build --tag n9.1   # zip artifact
 ```
 
 `make_compile.py` runs a two-pass cross compile (arm64, then x86_64) into
@@ -63,5 +63,5 @@ See `windows/` (ffmpeg + x264/x265/opus/nv-codec-headers build scripts).
 
 ## Source trees and artifacts
 
-`ffmpeg-8.1.3/` (source) and `ffmpeg-build/` (per-arch install trees) are
+`ffmpeg-9.1/` (source) and `ffmpeg-build/` (per-arch install trees) are
 local, gitignored working directories.

@@ -8,7 +8,7 @@ for arg in "$@"; do
         exec python3 "$here/make_compile.py" --help
     fi
 done
-source_dir="$here/../ffmpeg-8.1.3"
+source_dir="$here/../ffmpeg-9.1"
 target_dir="$here/../ffmpeg-build"
 if [[ ${1:-} && $1 != --* ]]; then source_dir="$1"; shift; fi
 if [[ ${1:-} && $1 != --* ]]; then target_dir="$1"; shift; fi

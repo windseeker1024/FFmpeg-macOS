@@ -60,7 +60,7 @@ VIDEO_DECODERS = [
 
 WINDOWS_HWACCEL_CODECS = ("h264", "hevc", "vp9", "av1", "mpeg2", "vc1", "wmv3")
 
-# FFmpeg 8.1 gates both D3D11 pixel formats on the legacy accelerator.
+# FFmpeg 9.1 gates both D3D11 pixel formats on the legacy accelerator.
 # Enable the legacy gate and the hardware-device variant for each codec.
 D3D11VA_HWACCELS = [
     f"{codec}_{backend}"

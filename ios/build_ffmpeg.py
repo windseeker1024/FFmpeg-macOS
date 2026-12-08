@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Cross-compile version-matched static FFmpeg for the iOS frontends.
 
-The workspace pins ffmpeg-next 8.1.x (libavcodec 62), so the iOS static
-libraries are built from the FFmpeg 8.1 release branch instead of Homebrew's
+The workspace pins ffmpeg-next 9.1 (libavcodec 63), so the iOS static
+libraries are built from the FFmpeg 9.1 release branch instead of Homebrew's
 current major.
 
 Layout written for consumers that stage per-destination trees (the
@@ -37,7 +37,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import dav1d
 import playback_profile as profile
 
-FFMPEG_VERSION = "8.1.3"
+FFMPEG_VERSION = "9.1"
 FFMPEG_URL = (
     "https://github.com/FFmpeg/FFmpeg/archive/refs/tags/"
     f"n{FFMPEG_VERSION}.tar.gz"

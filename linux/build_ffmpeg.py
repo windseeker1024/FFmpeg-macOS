@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build shared FFmpeg 8.1 libraries for Linux, with optional VA-API and DRM PRIME."""
+"""Build shared FFmpeg 9.1 libraries for Linux, with optional VA-API and DRM PRIME."""
 
 from __future__ import annotations
 
@@ -49,7 +49,7 @@ def main() -> None:
         epilog="Install the development packages for OpenSSL, libxml2 and dav1d. "
                "Install libva and libdrm for VA-API, libsrt for SRT, or librist for RIST.",
     )
-    parser.add_argument("--source", type=Path, required=True, help="unconfigured FFmpeg 8.1 source tree")
+    parser.add_argument("--source", type=Path, required=True, help="unconfigured FFmpeg 9.1 source tree")
     parser.add_argument("--prefix", type=Path, default=Path("~/ffmpeg-linux"), help="installation directory")
     parser.add_argument("--build-dir", type=Path, help="out-of-tree build directory")
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="parallel make jobs")

@@ -1,4 +1,4 @@
-"""Shared playback requirements for FFmpeg 8.1 builds."""
+"""Shared playback requirements for FFmpeg 9.1 builds."""
 from __future__ import annotations
 
 import os

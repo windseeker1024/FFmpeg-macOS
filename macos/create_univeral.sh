@@ -23,6 +23,6 @@ done
 cd $OUTPUT_LIB
 for lib in libavcodec libavformat libavutil libswscale libswresample libavfilter libavdevice libpostproc; do
     # 创建主版本号软链接和无版本号软链接
-    # 例如: libavcodec.62.dylib -> libavcodec.62.3.100.dylib
-    #      libavcodec.dylib -> libavcodec.62.dylib
+    # 例如: libavcodec.63.dylib -> libavcodec.63.24.100.dylib
+    #      libavcodec.dylib -> libavcodec.63.dylib
 done
